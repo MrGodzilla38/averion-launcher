@@ -85,4 +85,6 @@ The launcher targets machines with **2 GB of total physical RAM**. Minecraft has
 
 ## License
 
-Averion is intended to be open-source. The project license is undecided.
+Averion's source code is released under the [MIT License](LICENSE).
+
+The license does not cover third-party material. The update covers in `assets/version-covers/` are Mojang Studios artwork (credits in [that folder's README](assets/version-covers/README.md)) and remain the property of their owners. Minecraft is a trademark of Mojang Studios; Averion is not affiliated with Mojang or Microsoft.

@@ -53,6 +53,7 @@ src/
   mojang/natives.rs        Verified ZIP extraction with no-clobber publication
   mojang/natives/tests.rs  Archive safety and reuse fixtures
   mojang/tests.rs          Metadata fixtures and opt-in live HTTPS verification
+  desktop_entry.rs         Linux-only per-user .desktop entry and icons so Wayland shows the Averion icon
   message.rs               Application message enum
   theme.rs                 Central dark palette
   ui/

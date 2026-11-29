@@ -82,6 +82,32 @@ fn allowed(rules: Option<&[Rule]>, platform: Platform) -> Result<bool, Error> {
     }
 }
 
+/// The `natives-…` classifier carried by a four-part library coordinate, when
+/// there is one. Both the install plan and the launch verification derive
+/// their native selection from this, so the files demanded before launch are
+/// always the files the installer actually fetched.
+fn declared_native(name: &str) -> Result<Option<&str>, Error> {
+    let parts = name.split(':').collect::<Vec<_>>();
+    let classifier = match parts.as_slice() {
+        [group, artifact, version]
+            if [group, artifact, version]
+                .iter()
+                .all(|part| !part.is_empty()) =>
+        {
+            None
+        }
+        [group, artifact, version, classifier]
+            if [group, artifact, version, classifier]
+                .iter()
+                .all(|part| !part.is_empty()) =>
+        {
+            Some(*classifier)
+        }
+        _ => return Err(Error::Invalid("library coordinates")),
+    };
+    Ok(classifier.filter(|classifier| classifier.starts_with("natives-")))
+}
+
 pub(super) struct Libraries {
     pub downloads: Vec<Download>,
     pub natives: Vec<NativeArchive>,
@@ -112,22 +138,7 @@ pub(super) fn resolve(
         if !allowed(library.rules.as_deref(), platform)? {
             continue;
         }
-        let classifier = match library.name.split(':').collect::<Vec<_>>().as_slice() {
-            [group, name, version]
-                if [group, name, version].iter().all(|part| !part.is_empty()) =>
-            {
-                None
-            }
-            [group, name, version, classifier]
-                if [group, name, version, classifier]
-                    .iter()
-                    .all(|part| !part.is_empty()) =>
-            {
-                Some(*classifier)
-            }
-            _ => return Err(Error::Invalid("library coordinates")),
-        };
-        let declared_native = classifier.filter(|classifier| classifier.starts_with("natives-"));
+        let declared_native = declared_native(&library.name)?;
         if let Some(classifier) = declared_native
             && !platform.native_matches(classifier)?
         {
@@ -193,6 +204,14 @@ pub(super) fn classpath(
     let mut result = Vec::new();
     for library in libraries {
         if !allowed(library.rules.as_deref(), platform)? {
+            continue;
+        }
+        // Native bundles for another architecture are filtered out of the
+        // install plan, so launch must not verify them either. Rules alone are
+        // not enough: Mojang gates `natives-windows-arm64` only on the OS name.
+        if let Some(classifier) = declared_native(&library.name)?
+            && !platform.native_matches(classifier)?
+        {
             continue;
         }
         // Only the main artifact joins the classpath. Legacy natives live in

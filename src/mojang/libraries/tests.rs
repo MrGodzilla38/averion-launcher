@@ -123,6 +123,79 @@ fn resolves_legacy_and_modern_natives_for_the_current_platform() {
 }
 
 #[test]
+fn classpath_never_demand_files_resolve_does_not_fetch() {
+    let fixtures = json!([
+        {
+            "name":"org.lwjgl:lwjgl-freetype:3.4.3:natives-windows-arm64",
+            "downloads":{"artifact": file("org/lwjgl/lwjgl-freetype/3.4.3/lwjgl-freetype-3.4.3-natives-windows-arm64.jar")},
+            "rules":[{"action":"allow","os":{"name":"windows"}}]
+        },
+        {
+            "name":"org.lwjgl:lwjgl-freetype:3.4.3:natives-windows",
+            "downloads":{"artifact": file("org/lwjgl/lwjgl-freetype/3.4.3/lwjgl-freetype-3.4.3-natives-windows.jar")},
+            "rules":[{"action":"allow","os":{"name":"windows"}}]
+        },
+        {
+            "name":"org.lwjgl:lwjgl-freetype:3.4.3:natives-linux",
+            "downloads":{"artifact": file("org/lwjgl/lwjgl-freetype/3.4.3/lwjgl-freetype-3.4.3-natives-linux.jar")},
+            "rules":[{"action":"allow","os":{"name":"linux"}}]
+        },
+        {
+            "name":"org.lwjgl:lwjgl-freetype:3.4.3",
+            "downloads":{"artifact": file("org/lwjgl/lwjgl-freetype/3.4.3/lwjgl-freetype-3.4.3.jar")}
+        }
+    ]);
+    let base = tempfile::tempdir().unwrap();
+    let (_sender, cancel) = crate::download::cancellation();
+    for (platform, expected) in [
+        (
+            WINDOWS,
+            [
+                "lwjgl-freetype-3.4.3-natives-windows.jar",
+                "lwjgl-freetype-3.4.3.jar",
+            ],
+        ),
+        (
+            LINUX,
+            [
+                "lwjgl-freetype-3.4.3-natives-linux.jar",
+                "lwjgl-freetype-3.4.3.jar",
+            ],
+        ),
+    ] {
+        let libraries: Vec<Library> = serde_json::from_value(fixtures.clone()).unwrap();
+        let entries = classpath(libraries, platform, base.path()).unwrap();
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.path.file_name().unwrap().to_str().unwrap())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        let resolved = resolve(
+            serde_json::from_value(fixtures.clone()).unwrap(),
+            platform,
+            base.path(),
+            &Https::default(),
+            &cancel,
+        )
+        .unwrap();
+        let fetched = resolved
+            .downloads
+            .iter()
+            .map(|download| download.destination.clone())
+            .collect::<Vec<_>>();
+        for entry in entries {
+            assert!(
+                fetched.contains(&entry.path),
+                "{} is verified at launch but never downloaded",
+                entry.path.display()
+            );
+        }
+    }
+}
+
+#[test]
 fn fails_closed_on_required_missing_or_unsafe_artifacts() {
     let base = tempfile::tempdir().unwrap();
     let (_sender, cancel) = crate::download::cancellation();

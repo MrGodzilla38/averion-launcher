@@ -189,6 +189,21 @@ fn parses_official_versions_and_resolves_client_libraries() {
             let classpath = libraries::classpath(metadata.libraries, platform, base.path())
                 .unwrap_or_else(|error| panic!("Minecraft {id} on {os}: {error}"));
             assert!(!classpath.is_empty());
+
+            // Launch verifies every classpath entry against the disk, so each
+            // one must belong to the set the install plan actually fetches.
+            let fetched = resolved
+                .downloads
+                .iter()
+                .map(|download| download.destination.clone())
+                .collect::<Vec<_>>();
+            for entry in &classpath {
+                assert!(
+                    fetched.contains(&entry.path),
+                    "Minecraft {id} on {os}: {} is verified at launch but never downloaded",
+                    entry.path.display()
+                );
+            }
         }
     }
 }

@@ -64,6 +64,9 @@ src/
 assets/terrain/            Original generated RGBA foreground/background plates and authoring script
 assets/icons/              Original icon strip and its vector source
 assets/logo/               Owner-supplied Averion logo source and its bundled 256 × 256 RGBA plane
+assets/logo/averion.ico    Multi-size Windows executable icon, embedded by build.rs (derived from logo.png)
+assets/linux/              Linux desktop entry and hicolor-sized PNG icons for packaging
+build.rs                   Embeds the Windows executable icon with winresource (Windows targets only)
 ```
 
 The download manager and Mojang resolver are independent of the UI. The application bridges install and launch events into Iced messages. Future domain and infrastructure modules are listed in the [growth map](PROPOSED-PROJECT-STRUCTURE.md#growth-map-once-a-feature-has-a-caller).

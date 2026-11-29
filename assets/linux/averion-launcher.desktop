@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Averion Launcher
+Comment=A native Minecraft Java Edition launcher
+Exec=averion-launcher
+Icon=averion-launcher
+Terminal=false
+Categories=Game;
+StartupWMClass=averion-launcher

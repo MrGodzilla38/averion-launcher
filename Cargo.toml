@@ -37,6 +37,10 @@ windows-native-keyring-store = "1"
 # `^10\.`). Already present in the Windows dependency tree via winit.
 windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation", "Wdk_System_SystemServices"] }
 
+[target.'cfg(windows)'.build-dependencies]
+# Embeds assets/logo/averion.ico as the executable icon via the Windows resource compiler.
+winresource = "0.1"
+
 [dev-dependencies]
 futures = { version = "0.3", default-features = false, features = ["executor"] }
 tokio = { version = "1", features = ["rt", "net", "time"] }

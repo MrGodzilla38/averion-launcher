@@ -104,14 +104,22 @@ pub(super) fn view(state: &State) -> View {
                 text("Disables the navigation highlight animation until the launcher closes.")
                     .size(15)
                     .color(SUB),
-                note(
-                    "About Averion",
-                    concat!(
-                        "Version ",
-                        env!("CARGO_PKG_VERSION"),
-                        "  ·  Rust / Iced  ·  tiny-skia"
-                    )
-                )
+                row![
+                    art::logo(56),
+                    column![
+                        bold("About Averion", 18),
+                        text(concat!(
+                            "Version ",
+                            env!("CARGO_PKG_VERSION"),
+                            "  ·  Rust / Iced  ·  tiny-skia"
+                        ))
+                        .size(15)
+                        .color(SUB)
+                    ]
+                    .spacing(6)
+                ]
+                .align_y(Alignment::Center)
+                .spacing(14)
             ]
             .spacing(INSET)
             .into(),

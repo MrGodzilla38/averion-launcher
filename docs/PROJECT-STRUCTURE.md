@@ -63,6 +63,7 @@ src/
     art.rs                 Stable handles for offline artwork and icons
 assets/terrain/            Original generated RGBA foreground/background plates and authoring script
 assets/icons/              Original icon strip and its vector source
+assets/logo/               Owner-supplied Averion logo source and its bundled 256 × 256 RGBA plane
 ```
 
 The download manager and Mojang resolver are independent of the UI. The application bridges install and launch events into Iced messages. Future domain and infrastructure modules are listed in the [growth map](PROPOSED-PROJECT-STRUCTURE.md#growth-map-once-a-feature-has-a-caller).

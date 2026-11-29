@@ -66,7 +66,7 @@ fn navigation(state: &State, arrival: f32) -> View {
     } else {
         links = links.extend(Page::NAVIGATION.map(|p| nav_item(state, p)));
     }
-    let brand = row![art::icon(7, 28), bold("Averion", 21)]
+    let brand = row![art::logo(28), bold("Averion", 21)]
         .align_y(Alignment::Center)
         .spacing(6);
     let account = state.accounts.active();

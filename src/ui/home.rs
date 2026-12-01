@@ -10,6 +10,7 @@ const MINECRAFT_FONT: iced::Font = iced::Font {
 /// Shared height of the two dashboard cards, in logical pixels.
 const CARD_HEIGHT: u32 = 212;
 const CARD_PADDING: u16 = 16;
+const VERSION_TILE_WIDTH: u32 = 160;
 
 /// Everything the hero leaves below itself: margins, info bar, gap, cards.
 /// `hero_size` subtracts it so the whole dashboard fits without scrolling.
@@ -316,25 +317,44 @@ fn versions_card(state: &State, filled: bool) -> View {
     } else {
         content_width
     };
-    // The button adds 8 px padding on both sides. Size each image explicitly
-    // so its 16:9 source cannot force the row wider than the available card.
-    let tile_width = ((card_width - 2. * CARD_PADDING as f32 - 20. - 2.) / 3. - 16.)
-        .floor()
-        .max(32.) as u32;
-    let mut tiles = row![].spacing(10).width(Fill);
-    for index in 0..VERSIONS.len().min(3) {
-        tiles = tiles.push(version_tile(state, index, tile_width));
-    }
-    // Even height only matters when the two cards sit side by side.
-    let tiles = if filled {
-        container(tiles)
+    // Keep a consistent tile size even when fewer than three earlier plays
+    // exist; otherwise one tile expands across the full card.
+    let versions = state.home_versions();
+    let tile_count = versions.len();
+    let tiles: View = if tile_count == 0 {
+        let empty_message = state
+            .recent_played_error
+            .clone()
+            .unwrap_or_else(|| "Earlier played versions will appear here.".to_owned());
+        container(text(empty_message).size(15).color(SUB))
             .width(Fill)
             .height(Fill)
             .align_y(Alignment::Center)
+            .into()
     } else {
-        container(tiles).width(Fill)
+        let gaps = 10. * tile_count.saturating_sub(1) as f32;
+        let available_tile_width =
+            ((card_width - 2. * CARD_PADDING as f32 - gaps - 2.) / tile_count as f32 - 16.)
+                .floor()
+                .max(32.) as u32;
+        let tile_width = available_tile_width.min(VERSION_TILE_WIDTH);
+        let mut row = row![].spacing(10).width(Fill);
+        for index in versions {
+            row = row.push(version_tile(state, index, tile_width));
+        }
+        container(row)
+            .width(Fill)
+            .height(Fill)
+            .align_y(Alignment::Center)
+            .into()
     };
-    let body = column![card_header(state, "Latest Versions", Page::Versions), tiles]
+    // Even height only matters when the two cards sit side by side.
+    let tiles = if filled {
+        tiles
+    } else {
+        container(tiles).width(Fill).into()
+    };
+    let body = column![card_header(state, "Recently Played", Page::Versions), tiles]
         .spacing(14)
         .padding(CARD_PADDING)
         .width(Fill);
@@ -385,18 +405,19 @@ fn version_tile(state: &State, index: usize, width: u32) -> View {
     let entry = &VERSIONS[index];
     let selected = index == state.selected;
     let image_width = width;
+    let image_height = (image_width * 9 / 16).max(1);
     let mut cover = stack![
         image(art::version_art(entry.cover).card.clone())
             .width(image_width)
-            .height(70)
-            .content_fit(ContentFit::Fill)
+            .height(image_height)
+            .content_fit(ContentFit::Cover)
             .border_radius(6)
     ];
     if selected {
         cover = cover.push(
             container(fabric_badge())
                 .width(image_width)
-                .height(70)
+                .height(image_height)
                 .padding(iced::Padding::new(6.).bottom(0)),
         );
     }
@@ -729,19 +750,15 @@ mod tests {
     }
 
     #[test]
-    fn home_shows_five_distinct_families_around_the_selection() {
+    fn home_shows_the_three_previous_played_versions_without_repeating_selection() {
         let mut state = State::default();
         state.selected = VERSIONS
             .iter()
-            .position(|version| version.id == "1.21.10")
+            .position(|version| version.id == "1.21.11")
             .unwrap();
+        state.recently_played = vec!["1.21.11", "1.21.10", "1.21.9", "1.21.8", "1.20.6"];
         let tiles = state.home_versions();
-        assert_eq!(tiles.len(), 5);
-        let covers: Vec<_> = tiles.iter().map(|index| VERSIONS[*index].cover).collect();
-        let unique: std::collections::HashSet<_> = covers.iter().collect();
-        assert_eq!(unique.len(), covers.len(), "tiles must not repeat a cover");
-        assert!(covers.contains(&"1.21"));
-        // The selected patch is offered inside its own family tile.
-        assert_eq!(VERSIONS[tiles[2]].id, "1.21.10");
+        let ids: Vec<_> = tiles.iter().map(|index| VERSIONS[*index].id).collect();
+        assert_eq!(ids, ["1.21.10", "1.21.9", "1.21.8"]);
     }
 }

@@ -15,6 +15,8 @@ pub struct State {
     pub page: Page,
     pub selected: usize,
     pub version_selection_error: Option<String>,
+    pub recent_played_error: Option<String>,
+    pub recently_played: Vec<&'static str>,
     pub focus: Control,
     pub compact: bool,
     pub size: iced::Size,
@@ -47,6 +49,8 @@ impl Default for State {
             page: Page::Home,
             selected: 0,
             version_selection_error: None,
+            recent_played_error: None,
+            recently_played: Vec::new(),
             focus: Control::VersionPreview,
             compact: false,
             size: STARTUP_SIZE,
@@ -89,25 +93,14 @@ impl State {
             && !self.account_busy
     }
 
-    /// Five distinct version families centred on the selection. Each tile
-    /// offers the selected patch inside its own family, otherwise the newest.
+    /// Up to three prior successful game starts, newest first, excluding the
+    /// currently selected release because it is already shown in the hero.
     pub fn home_versions(&self) -> Vec<usize> {
-        let covers: Vec<&'static str> = families().map(|family| family.cover).collect();
-        let window = 5.min(covers.len());
-        let focus = covers
+        self.recently_played
             .iter()
-            .position(|cover| *cover == VERSIONS[self.selected].cover)
-            .unwrap_or(0);
-        let start = focus.saturating_sub(window / 2).min(covers.len() - window);
-        covers[start..start + window]
-            .iter()
-            .map(|cover| {
-                patches(cover)
-                    .find(|(index, _)| *index == self.selected)
-                    .or_else(|| patches(cover).next())
-                    .map(|(index, _)| index)
-                    .unwrap_or(self.selected)
-            })
+            .filter(|id| **id != VERSIONS[self.selected].id)
+            .filter_map(|id| VERSIONS.iter().position(|version| version.id == *id))
+            .take(3)
             .collect()
     }
 

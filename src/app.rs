@@ -2,6 +2,7 @@ pub(crate) mod background;
 mod game;
 pub(crate) mod installation;
 mod profile_skin;
+mod recently_played;
 pub(crate) mod state;
 mod version_selection;
 
@@ -62,6 +63,21 @@ impl Launcher {
                     Err(error) => {
                         launcher.state.version_selection_error =
                             Some(format!("Could not restore the selected version ({error})."));
+                    }
+                }
+                match recently_played::load(&directory) {
+                    Ok(history) => {
+                        if let Some(recent) = history.first()
+                            && let Some(index) =
+                                VERSIONS.iter().position(|version| version.id == *recent)
+                        {
+                            launcher.state.selected = index;
+                        }
+                        launcher.state.recently_played = history;
+                    }
+                    Err(error) => {
+                        launcher.state.recent_played_error =
+                            Some(format!("Could not restore played versions ({error})."));
                     }
                 }
                 launcher.selection_directory = Some(directory);
@@ -397,12 +413,50 @@ impl Launcher {
                 return Task::none();
             }
             Message::Launch(event) => {
+                let started = matches!(&event, launch::Event::Started { .. });
                 if let launch::Event::Started {
                     profile: Some(profile),
                     ..
                 } = &event
                 {
                     self.state.accounts.update_profile(profile.clone());
+                }
+                if started && let Some(version) = self.state.launch.version {
+                    if let Some(index) = VERSIONS.iter().position(|entry| entry.id == version) {
+                        self.state.selected = index;
+                    }
+                    match self.selection_directory.as_ref() {
+                        Some(directory) => {
+                            match recently_played::record(
+                                directory,
+                                &self.state.recently_played,
+                                version,
+                            ) {
+                                Ok(history) => {
+                                    self.state.recently_played = history;
+                                    self.state.recent_played_error = None;
+                                }
+                                Err(error) => {
+                                    self.state.recently_played = recently_played::prepend(
+                                        &self.state.recently_played,
+                                        version,
+                                    );
+                                    self.state.recent_played_error =
+                                        Some(format!("Could not save played versions ({error})."));
+                                }
+                            }
+                            self.state.version_selection_error =
+                                version_selection::save(directory, version)
+                                    .err()
+                                    .map(|error| {
+                                        format!("Could not save the selected version ({error}).")
+                                    });
+                        }
+                        None => {
+                            self.state.recently_played =
+                                recently_played::prepend(&self.state.recently_played, version);
+                        }
+                    }
                 }
                 self.state.launch.update(event);
                 if !self.state.launch.active() {
@@ -411,9 +465,12 @@ impl Launcher {
                 if !self.state.launch.active()
                     && let Some(id) = self.close_after_activity.take()
                 {
-                    return window::close(id);
+                    return Task::batch([
+                        window::close(id),
+                        self.background.refresh(self.family()),
+                    ]);
                 }
-                return Task::none();
+                return self.background.refresh(self.family());
             }
             Message::Activate if self.state.focus.is_window_control() => {
                 return self.window_control(self.state.focus);
@@ -774,6 +831,38 @@ mod tests {
             assert_eq!(launcher.state.selected, index);
             assert!(launcher.state.version_selection_error.is_none());
         }
+    }
+
+    #[test]
+    fn successful_game_starts_persist_recent_history_and_restore_its_newest_release() {
+        let base = tempfile::tempdir().unwrap();
+        let directory = GameDirectory::for_test(base.path());
+        let mut launcher = Launcher::with_version_selection(Ok(directory.clone()));
+        let first = VERSIONS[3].id;
+        let second = VERSIONS[1].id;
+
+        for version in [first, second] {
+            launcher.state.launch.start(version);
+            let _ = launcher.update(Message::Launch(launch::Event::Started {
+                log: "test.log".into(),
+                profile: None,
+            }));
+        }
+
+        assert_eq!(launcher.state.recently_played, [second, first]);
+        assert_eq!(VERSIONS[launcher.state.selected].id, second);
+        assert_eq!(
+            std::fs::read_to_string(directory.root().join("config/recently-played")).unwrap(),
+            format!("{second}\n{first}\n")
+        );
+        assert_eq!(
+            std::fs::read_to_string(directory.root().join("config/selected-version")).unwrap(),
+            second
+        );
+
+        let restored = Launcher::with_version_selection(Ok(directory));
+        assert_eq!(restored.state.recently_played, [second, first]);
+        assert_eq!(VERSIONS[restored.state.selected].id, second);
     }
 
     #[test]

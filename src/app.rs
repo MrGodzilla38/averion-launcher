@@ -76,8 +76,11 @@ impl Launcher {
     }
 
     fn press(&mut self, control: Control) {
-        let selecting =
-            matches!(control, Control::Version(_)) && self.state.version_family.is_some();
+        let selecting = match control {
+            Control::Version(_) => self.state.version_family.is_some(),
+            Control::HomeVersion(_) => true,
+            _ => false,
+        };
         self.state.press(control);
         if selecting
             && self.state.version_family.is_none()
@@ -201,7 +204,10 @@ impl Launcher {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
-        let reselect = matches!(message, Message::Press(Control::Version(_)));
+        let reselect = matches!(
+            message,
+            Message::Press(Control::Version(_) | Control::HomeVersion(_))
+        );
         let previous_page = self.state.page;
         let task = self.update_state(message);
         let check = reselect.then(|| self.check_client_update());
@@ -274,6 +280,21 @@ impl Launcher {
             Message::ModsOpened(result) => {
                 self.state.mods_status = result.err().unwrap_or_default();
                 return Task::none();
+            }
+            Message::Press(Control::WindowClose) => {
+                return match self.state.window {
+                    Some(id) => self.update_state(Message::CloseRequested(id)),
+                    None => Task::none(),
+                };
+            }
+            Message::Press(control) if control.is_window_control() => {
+                return self.window_control(control);
+            }
+            Message::DragWindow => {
+                return match self.state.window {
+                    Some(id) => window::drag(id),
+                    None => Task::none(),
+                };
             }
             Message::Press(control) => self.press(control),
             Message::Focus(backwards) => {
@@ -394,6 +415,9 @@ impl Launcher {
                 }
                 return Task::none();
             }
+            Message::Activate if self.state.focus.is_window_control() => {
+                return self.window_control(self.state.focus);
+            }
             Message::Activate if self.state.focus == Control::StartDownload => {
                 return self.home_action();
             }
@@ -410,12 +434,11 @@ impl Launcher {
             Message::Escape => {
                 if self.state.version_family.is_some() {
                     self.state.press(Control::CloseVersions);
-                } else if self.state.menu {
-                    self.state.menu = false;
-                    self.state.focus = Control::Menu;
                 }
             }
             Message::WindowOpened(id, size) => {
+                self.state.window = Some(id);
+                self.state.size = size;
                 self.background.size = size;
                 self.state.resize(size.width < COMPACT_WIDTH as f32);
                 let scale = window::scale_factor(id).map(Message::Rescale);
@@ -440,6 +463,7 @@ impl Launcher {
                 return Task::batch([scale, local]);
             }
             Message::Resize(size) => {
+                self.state.size = size;
                 self.background.size = size;
                 self.state.resize(size.width < COMPACT_WIDTH as f32);
                 return self.background.refresh(self.family());
@@ -472,8 +496,9 @@ impl Launcher {
             }
             Message::Installation(event) => {
                 let finished = matches!(event, installation::Event::Finished(_));
-                if let Some((version, _runtime)) = self.state.installation.update(event) {
+                if let Some((version, runtime)) = self.state.installation.update(event) {
                     self.state.installed.insert(version);
+                    self.state.java = Some((version, runtime));
                     // A successful install consumed the pending update.
                     self.state.client_update = None;
                     if self.state.launch.version == Some(version) {
@@ -528,10 +553,7 @@ impl Launcher {
                 _ if page != self.state.page
                     || matches!(
                         self.state.focus,
-                        Control::VersionPreview
-                            | Control::Nav(_)
-                            | Control::Menu
-                            | Control::Profile
+                        Control::VersionPreview | Control::Nav(_) | Control::Profile
                     ) =>
                 {
                     0.
@@ -666,6 +688,22 @@ impl Launcher {
             let _ = sender.send(());
             self.state.sign_in_cancellable = false;
             self.state.account_status = "Cancelling Microsoft sign-in…".into();
+        }
+    }
+
+    /// Minimizes or maximizes the window. Closing goes through
+    /// `CloseRequested` so an install, a sign-in or a running game is not lost.
+    fn window_control(&mut self, control: Control) -> Task<Message> {
+        let Some(id) = self.state.window else {
+            return Task::none();
+        };
+        match control {
+            Control::WindowMinimize => window::minimize(id, true),
+            Control::WindowMaximize => {
+                self.state.maximized = !self.state.maximized;
+                window::maximize(id, self.state.maximized)
+            }
+            _ => Task::none(),
         }
     }
 

@@ -4,25 +4,27 @@ use iced::{
     widget::{button, container, text},
 };
 
-pub const BASE: Color = color!(0x0d141d);
-pub const PANEL: Color = color!(0x101923);
-pub const CARD: Color = color!(0x182634);
-pub const HOVER: Color = color!(0x243447);
-pub const SELECTED: Color = color!(0x18354b);
-pub const EDGE: Color = color!(0x34475a);
-pub const BLUE: Color = color!(0x579dff);
-pub const PRIMARY_HOVER: Color = color!(0x78b3ff);
-pub const PRIMARY_PRESSED: Color = color!(0x4289e3);
+pub const BASE: Color = color!(0x0d1522);
+pub const PANEL: Color = color!(0x121d2c);
+pub const HEADER: Color = color!(0x0e1725);
+pub const CARD: Color = color!(0x182336);
+pub const HOVER: Color = color!(0x22314a);
+pub const SELECTED: Color = color!(0x1d2d46);
+pub const EDGE: Color = color!(0x26364b);
+pub const BLUE: Color = color!(0x2678f5);
+pub const PRIMARY_HOVER: Color = color!(0x4b8ef7);
+pub const PRIMARY_PRESSED: Color = color!(0x1f66d6);
 pub const CYAN: Color = color!(0x67def2);
-pub const TEXT: Color = color!(0xf1f6fa);
-pub const MUTED: Color = color!(0xbfcedb);
-pub const SUB: Color = color!(0xa4b6c8);
+pub const TEXT: Color = color!(0xf1f4f9);
+pub const SUB: Color = color!(0x9aa8bc);
+pub const MUTED: Color = color!(0x738198);
 pub const SUCCESS: Color = color!(0x82dea9);
 pub const WARNING: Color = color!(0xf2c475);
 pub const DANGER: Color = color!(0xff9b9b);
-pub const GAP: u32 = 12;
 pub const INSET: u32 = 16;
 pub const RADIUS: f32 = 8.0;
+pub const SIDEBAR_WIDTH: u32 = 212;
+pub const HEADER_HEIGHT: u32 = 80;
 
 pub fn dark() -> Theme {
     Theme::custom(
@@ -58,6 +60,14 @@ pub fn surface(fill: Color, edge: Color, radius: f32) -> container::Style {
     }
 }
 
+/// One-pixel separator used between panels and inside the sidebar.
+pub fn rule() -> container::Style {
+    container::Style {
+        background: Some(Background::Color(EDGE)),
+        ..Default::default()
+    }
+}
+
 pub fn control(selected: bool, focused: bool, status: button::Status) -> button::Style {
     let fill = match status {
         button::Status::Hovered => HOVER,
@@ -67,7 +77,7 @@ pub fn control(selected: bool, focused: bool, status: button::Status) -> button:
     };
     button::Style {
         background: Some(fill.into()),
-        text_color: if selected { CYAN } else { TEXT },
+        text_color: TEXT,
         border: Border {
             color: if focused {
                 CYAN
@@ -76,27 +86,67 @@ pub fn control(selected: bool, focused: bool, status: button::Status) -> button:
             } else {
                 Color::TRANSPARENT
             },
-            width: if focused { 2. } else { 1. },
+            width: if focused {
+                2.
+            } else if selected {
+                1.
+            } else {
+                0.
+            },
             radius: RADIUS.into(),
         },
         ..Default::default()
     }
 }
 
-/// The preblurred terrain shows through both gradient stops.
-pub fn navigation_glass(arrival: f32) -> container::Style {
-    let tint = iced::gradient::Linear::new(iced::Degrees(180.))
-        .add_stop(0., HOVER.scale_alpha(0.45))
-        .add_stop(1., PANEL.scale_alpha(0.55));
-    let mut glass = surface(
-        PANEL,
-        if arrival < 1. {
-            BLUE.scale_alpha(0.23 + 0.3 * (1. - arrival))
-        } else {
-            MUTED.scale_alpha(0.23)
+/// Sidebar destinations: quiet label at rest, tinted surface when selected.
+pub fn nav(selected: bool, focused: bool, status: button::Status) -> button::Style {
+    let fill = match status {
+        button::Status::Hovered if !selected => HOVER,
+        button::Status::Pressed => HOVER,
+        _ if selected => SELECTED,
+        _ => Color::TRANSPARENT,
+    };
+    button::Style {
+        background: Some(fill.into()),
+        text_color: if selected { TEXT } else { SUB },
+        border: Border {
+            color: if focused { CYAN } else { Color::TRANSPARENT },
+            width: if focused { 2. } else { 0. },
+            radius: RADIUS.into(),
         },
-        16.,
-    );
-    glass.background = Some(tint.into());
-    glass
+        ..Default::default()
+    }
+}
+
+/// Header window controls: quiet glyphs that light up on hover, red on close.
+pub fn window_button_style(close: bool, focused: bool, status: button::Status) -> button::Style {
+    let fill = match status {
+        button::Status::Hovered if close => DANGER,
+        button::Status::Hovered => HOVER,
+        button::Status::Pressed => SELECTED,
+        _ => Color::TRANSPARENT,
+    };
+    button::Style {
+        background: Some(fill.into()),
+        text_color: if status == button::Status::Hovered && close {
+            Color::WHITE
+        } else {
+            SUB
+        },
+        border: Border {
+            color: if focused { CYAN } else { Color::TRANSPARENT },
+            width: if focused { 2. } else { 0. },
+            radius: 6.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+/// The narrow blue rail marking the selected sidebar row.
+pub fn indicator(on: bool) -> container::Style {
+    container::Style {
+        background: on.then_some(Background::Color(BLUE)),
+        ..Default::default()
+    }
 }

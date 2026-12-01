@@ -6,16 +6,14 @@
 
 | Semantic role | HEX | Use |
 |---|---|---|
-| Window / secondary background | #0D141D / #101923 | Base behind artwork and page canvas respectively |
-| Card / elevated surface | #182634 / #243447 | Content panels and news strip / popovers and raised controls |
-| Navigation tint | #243447 at 45% to #101923 at 55% opacity | Over the prepared scene or secondary page background. A one-pixel 23% secondary-text rim separates the glass from its surroundings |
-| Hero scrim | #0D141D at 42% starting opacity | Applied once in artwork preparation. Tune by image. The version ID has a dark glyph shadow |
-| Primary action / hover / pressed | #579DFF / #78B3FF / #4289E3 | Launch fill, with #101923 label in all three states |
-| Cyan / selected surface | #67DEF2 / #18354B | Selected underline, version corner ticks, focus ring / selected navigation fill |
-| Secondary hover / pressed | #243447 / #18354B | Quiet button feedback at fixed size |
-| Divider / strong boundary | #34475A / #8094AC | Decorative separation / necessary outlines, control boundaries |
-| Primary / secondary / muted text | #F1F6FA / #BFCEDB / #A4B6C8 | Titles, body copy, metadata respectively |
-| Disabled fill / label | #26303D / #A4B6C8 | Unavailable action plus nearby written reason |
+| Window background | #0D1522 | Base behind artwork and page canvas |
+| Sidebar / header | #121D2C / #0E1725 | Fixed navigation rail and top bar |
+| Card / elevated surface | #182336 | Content panels and dashboard cards |
+| Secondary card | #1B293D | Nested panels and list rows |
+| Border / divider | #26364B | Subtle one-pixel rules and card rims |
+| Selected navigation | #1D2D46 | Active sidebar row fill |
+| Primary blue | #2678F5 | Action fill, indicator, links, focus |
+| Text / secondary / muted | #F1F4F9 / #9AA8BC / #738198 | Titles, body copy, metadata respectively |
 | Success / warning / error | #82DEA9 / #F2C475 / #FF9B9B | Status symbol and short text on dark surface |
 
 **Contrast check.** Calculated from linearized sRGB relative luminance, using (lighter + 0.05) / (darker + 0.05). On the lightest neutral surface #243447, primary, secondary and muted text measure **11.65, 7.88 and 6.10** to 1. Success, warning and error measure **7.83, 7.80 and 6.28**. Dark label against default, hover and pressed blue measures **6.47, 8.18 and 4.99**. Disabled label on disabled fill is **6.42**. Cyan on selected fill is **8.07**. Strong boundary on elevated is **4.07**. Divider is decorative. A cyan ring needs a dark spacer around a bright blue button. For navigation tint, cap the brightest possible composite or use an opaque underlay and measure the actual result. Recheck native renders at smallest text size and worst crop. These calculations cover solid pairs only. [WCAG contrast rationale](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html)
@@ -26,14 +24,16 @@ Use the platform sans-serif resolved by Iced's system font stack. Segoe UI on Wi
 
 | Role | Size / line height | Weight |
 |---|---|---|
-| Selected release or page heading | 30 / 36, compact 24 / 30 | Bold (700) |
-| Section heading | 20 / 26 | Semibold (600) |
-| Launch label | 18 / 24 | Bold |
-| Body / secondary button | 16 / 24 | Regular (400) / semibold |
-| Navigation / username | 15 / 20 | Medium (500) / semibold |
-| Metadata, source, type and session labels | 14 / 20 | Regular or medium |
+| Hero release number | 80 / 86 tall, 46 / 52 compact | Bold (700), Minecraft font |
+| Page heading | 32 / 38 | Bold (700) |
+| Card heading | 18 / 22 | Bold (700) |
+| Info-bar value | 17 / 22 | Bold (700) |
+| Hero description / launch label | 23 / 28 tall, 18 / 24 compact | Medium (500), Minecraft font |
+| Body / secondary button | 15 / 22 | Regular (400) |
+| Metadata, source, type and session labels | 13 / 18 | Regular or medium |
+| Uppercase labels and section tags | 11 / 14 | Medium (500) |
 
-Use sentence case. Preserve the exact casing of version IDs and usernames. Space scale **4, 8, 12, 16, 24, 32, 48**. Use 4 for icon/indicator detail, 8 between related labels, 12 between cards, 16 inside panels, 24 between related sections and 32–48 at wide window edges. Radii **4** for small markers, **8** for controls, **12** for cards and **16** for the floating bar. Keep the selected card's two short cyan corner marks square, an Averion cue derived from the scene's stepped horizon. Reserve the stronger outline for state or focus.
+Use sentence case. Preserve the exact casing of version IDs and usernames. Space scale **4, 8, 12, 16, 20, 24, 32**. Use 4 for icon/indicator detail, 8 between related labels, 12 between cards, 16 inside panels, 20 between related sections and 32 at wide window edges. Radii **8** for controls and cards, **6** for artwork tiles and **3** for thin rails. Keep the selected card's two short cyan corner marks square, an Averion cue derived from the scene's stepped horizon. Reserve the stronger outline for state or focus.
 
 Use one 24-unit outline icon family with approximately 2-unit strokes. Render navigation symbols at 18–20 logical pixels beside text. Suggested Lucide names in navigation order: House, Layers, Puzzle, CircleUserRound, Settings, Newspaper, UsersRound. Triangle Play accompanies Launch. Icons communicate function through paired text or an explicit action name. Check final subset and notices before use. Keep the generic avatar square with rounded corners so it reads as a portrait at small sizes. [Icon rights](DESIGN-RESEARCH.md#asset-provenance-and-release-decision)
 
@@ -41,19 +41,14 @@ Use one 24-unit outline icon family with approximately 2-unit strokes. Render na
 
 | Component | Geometry, state and behavior |
 |---|---|
-| Top navigation | Floating inset bar, 56 high at standard scale, 8 internal spacing, thin upper edge on tinted surface. Wordmark left, destinations middle, profile right. Increase height for enlarged type. Compact overflow rules in the [screen spec](UI-UX-SPECIFICATION.md). |
-| Navigation item | At least 36 high, 8 horizontal padding. Default secondary text. Hover fills a local rounded rect. Press darkens it. Selected uses cyan underline plus selected surface and primary label. Focus adds a separate 2-pixel ring. Planned state pairs muted label with “Planned” in the item or overflow list. |
-| Profile card | Quiet secondary control, 32-square portrait, 8 gap, two lines for username and session. Keep full username in popover. Signed-out uses a generic silhouette or initials and written status. |
-| Primary Launch | 240 × 56 standard, 200 × 48 compact, minimum sizes that can grow for labels. Centred icon/label, 8 radius, stable hit bounds. Dark text on state-specific blue. Busy states use disabled fill and adjacent status. |
-| Secondary button | Content width, 36 minimum height, 12 horizontal padding, strong outline when boundary conveys action. Use for Retry, Details or Back. Same focus and disabled treatment as Launch. |
-| Home version preview | One centered landscape button. The artwork and version ID share one hit area. Place the white ID directly over the landscape with a two-pixel dark glyph shadow. Use Craftron Gaming’s Minecraft typeface only for this ID. Hover brightens the rim. A cyan border marks keyboard focus. Activation opens Versions. |
-| Announcement strip | One shared surface, two labelled entries, one per source. Source in 14 medium, headline in 16, date optional. One News link when there is a working destination. Use whitespace or one divider between sources. |
-| Status indicator | One short phrase plus shape: check for ready, clock for waiting, triangle for warning, exclamation for failure. Color reinforces meaning. Keep status in place as it changes. |
-| Tooltip | Secondary help on hover after about 400 ms or immediately on focus. Opaque elevated fill, 8 padding, max 280 wide, wrapped text. Escape dismisses. Necessary explanations stay visible without hovering. |
-| Popover | 240–320 wide or available width minus gutters. Align to trigger edge, clamp to window, scroll contents if height is limited. Focus first eligible row, Escape or outside click closes, restore trigger focus. Consume outside click before it reaches controls below. |
+| Window chrome | Undecorated Iced window; header is a draggable 80 px strip, sidebar is a fixed 212 px rail. Header carries avatar, active account, chevron and the three window glyphs. |
+| Sidebar | 212 px rail: 80 px brand block, then nav rows of 60 px (40 px in compact mode) grouped by a separator. Selected row is `#1D2D46` with a 3 px blue rail on its left edge. Footer carries the logo and `Averion Launcher v0.1.0`. |
+| Hero | Full-bleed cover upscaled to the card plane, a bottom-up dark scrim, and a content column pinned to the bottom. Height is derived from the window so the whole dashboard fits: `clamp(window − header − lower, 260, 560)`. Tall mode (≥ 400 px) uses 80/23 px type; compact uses 46/18 px. |
+| Launch | Split control: a Minecraft-font `PLAY`/`DOWNLOAD`/`INSTALLING`/`RUNNING`/`LOADING`/`REPAIR` button plus a 52 px chevron that opens the version preview. Below it, a status line, a progress bar, `CANCEL`/`RETRY` and the F1 disclosure. |
+| Info bar | 100 px, three equal sections split by 1 px rules: Account, Java Runtime, Latest News. Icon, uppercase label, value and kind. |
+| Dashboard | Two cards, 62 / 38 width share, 20 px gap, 212 px tall: Latest Versions (5 family tiles, selected gets a blue border and a Fabric badge) and Announcements (grass glyph, source, body). |
+| Profile | Card surface with the offline portrait, account list, offline username input and the disabled Microsoft sign-in with its written reason. |
 | Empty state | In the affected region, one sentence identifying what is absent. Add one available recovery action only if meaningful. Maintain the slot for the version stage or announcement row. |
-| Loading state | Retain previous valid content if relevant, show operation and target in writing. Use determinate progress only with a known total. A static waiting label works for unknown totals and reduced motion. |
-| Error state | Put brief cause and actionable recovery next to the failed operation. Preserve unaffected regions and user selection. Give detailed diagnostics a secondary disclosure with safe text. |
 
 **Input rules.** Use logical reading order, Tab and Shift+Tab in both directions, Enter/Space on actionable controls and Escape for transient UI. A pointer press cancels when released outside. Prevent double activation while work is pending. Keep labels visible in compact layouts or expose them in the keyboard-operable More list. Disabled controls do not dispatch actions or take a tab stop. Show the reason in normal reading order. Selected, pressed and focused are independent states. Errors do not steal focus on background completion. After explicit navigation, focus the new page heading or first relevant control. Preserve F1 on Home.
 

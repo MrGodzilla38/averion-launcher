@@ -11,10 +11,12 @@ pub enum Page {
 }
 
 impl Page {
-    pub const NAVIGATION: [Self; 6] = [
+    /// Sidebar order. The first four sit above the separator, the rest below it.
+    pub const NAVIGATION: [Self; 7] = [
         Self::Home,
         Self::Versions,
         Self::Mods,
+        Self::Accounts,
         Self::Settings,
         Self::News,
         Self::Friends,
@@ -36,12 +38,12 @@ impl Page {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
     Nav(Page),
-    Menu,
     Profile,
     VersionPreview,
     VersionFamily(usize),
     CloseVersions,
     Version(usize),
+    HomeVersion(usize),
     StartDownload,
     DownloadAction,
     UpdateFabric,
@@ -56,6 +58,19 @@ pub enum Control {
     Details,
     Motion,
     News,
+    WindowMinimize,
+    WindowMaximize,
+    WindowClose,
+}
+
+impl Control {
+    /// Header controls that talk to the window instead of page state.
+    pub fn is_window_control(self) -> bool {
+        matches!(
+            self,
+            Self::WindowMinimize | Self::WindowMaximize | Self::WindowClose
+        )
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -65,6 +80,7 @@ pub enum Message {
     Focus(bool),
     Activate,
     Escape,
+    DragWindow,
     CloseRequested(iced::window::Id),
     Installation(crate::app::installation::Event),
     LocalReady(Vec<&'static str>, Result<crate::account::Accounts, String>),

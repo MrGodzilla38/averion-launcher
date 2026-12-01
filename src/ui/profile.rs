@@ -129,7 +129,7 @@ pub(super) fn view(state: &State) -> View {
         container(profile)
             .padding(if compact { 16 } else { 28 })
             .width(Fill)
-            .style(|_| surface(BASE.scale_alpha(0.94), EDGE, 16.)),
+            .style(|_| surface(CARD, EDGE, RADIUS)),
     )
     .max_width(940)
     .padding([18, 12])
@@ -141,6 +141,6 @@ fn section(content: impl Into<View>) -> View {
     container(content)
         .padding(12)
         .width(Fill)
-        .style(|_| surface(PANEL, EDGE, 10.))
+        .style(|_| surface(CARD, EDGE, RADIUS))
         .into()
 }

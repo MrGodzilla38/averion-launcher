@@ -1,16 +1,42 @@
 use super::*;
 use iced::widget::column;
 
-pub(super) fn sources(compact: bool) -> View {
-    let source = |name, body| {
-        container(column![bold(name, 15), text(body).size(14).color(SUB)].spacing(3)).width(Fill)
-    };
-    let minecraft = source("Minecraft", "Official news feed unavailable.");
-    let averion = source("Averion", "No project announcements.");
-    if compact {
-        column![minecraft, averion].spacing(8).into()
+/// Announcements the launcher actually has: the two standing empty states,
+/// with the pending client update first when GitHub reported one.
+pub(super) fn headlines(
+    update: &Option<crate::mojang::ClientUpdate>,
+) -> Vec<(&'static str, String)> {
+    let mut list = vec![
+        ("Minecraft", "Official news feed unavailable.".to_owned()),
+        ("Averion", "No project announcements.".to_owned()),
+    ];
+    if let Some(update) = update {
+        list.insert(
+            0,
+            (
+                "Averion",
+                format!("New Averion Client {} is available.", update.tag),
+            ),
+        );
+    }
+    list
+}
+
+pub(super) fn sources(state: &State) -> View {
+    let blocks: Vec<View> = headlines(&state.client_update)
+        .into_iter()
+        .map(|(title, body)| {
+            container(
+                column![bold(title.to_owned(), 15), text(body).size(14).color(SUB)].spacing(3),
+            )
+            .width(Fill)
+            .into()
+        })
+        .collect();
+    if state.compact {
+        column(blocks).spacing(8).into()
     } else {
-        row![minecraft, averion].spacing(24).into()
+        row(blocks).spacing(24).into()
     }
 }
 
@@ -75,7 +101,7 @@ pub(super) fn view(state: &State) -> View {
         Page::News => (
             "News",
             "Minecraft updates and Averion project announcements.",
-            sources(state.compact),
+            sources(state),
         ),
         Page::Friends => (
             "Social / Friends",

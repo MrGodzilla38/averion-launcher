@@ -8,27 +8,19 @@ use std::sync::OnceLock;
 
 pub struct Art {
     pub card: Handle,
-    pub sky: &'static [u8],
-    pub sky_handle: Handle,
+    /// Raw 320 × 180 plane behind `card`, for one-off rescaling.
+    pub pixels: &'static [u8],
 }
 
 macro_rules! cover {
     ($version:literal) => {{
         static COVER: OnceLock<Art> = OnceLock::new();
         COVER.get_or_init(|| {
-            let sky = &include_bytes!(concat!(
-                "../../assets/version-covers/",
-                $version,
-                "-sky.rgba"
-            ))[..];
+            let pixels =
+                &include_bytes!(concat!("../../assets/version-covers/", $version, ".rgba"))[..];
             Art {
-                card: Handle::from_rgba(
-                    320,
-                    180,
-                    &include_bytes!(concat!("../../assets/version-covers/", $version, ".rgba"))[..],
-                ),
-                sky,
-                sky_handle: Handle::from_rgba(256, 144, sky),
+                card: Handle::from_rgba(320, 180, pixels),
+                pixels,
             }
         })
     }};
@@ -122,15 +114,36 @@ pub fn window_icon() -> iced::window::Icon {
         .expect("logo plane matches LOGO_SIZE x LOGO_SIZE")
 }
 
-pub fn icon(index: usize, size: u32) -> Image {
-    static ICONS: OnceLock<Vec<Handle>> = OnceLock::new();
-    let icons = ICONS.get_or_init(|| {
-        include_bytes!("../../assets/icons/navigation.rgba")
-            .chunks_exact(24 * 24 * 4)
-            .map(|data| Handle::from_rgba(24, 24, data))
+/// Sidebar glyphs are re-inked from the bundled strip so the selected row can
+/// turn blue while the resting rows stay muted.
+const ICON_TINTS: [[u8; 3]; 2] = [[0x9a, 0xa8, 0xbc], [0x26, 0x78, 0xf5]];
+
+fn tinted_icons(tint: usize) -> &'static [Handle] {
+    static VARIANTS: OnceLock<Vec<Vec<Handle>>> = OnceLock::new();
+    let variants = VARIANTS.get_or_init(|| {
+        ICON_TINTS
+            .iter()
+            .map(|tint| {
+                include_bytes!("../../assets/icons/navigation.rgba")
+                    .chunks_exact(24 * 24 * 4)
+                    .map(|data| {
+                        let mut pixels = data.to_vec();
+                        for pixel in pixels.as_chunks_mut::<4>().0 {
+                            if pixel[3] > 0 {
+                                pixel[..3].copy_from_slice(tint);
+                            }
+                        }
+                        Handle::from_rgba(24, 24, pixels)
+                    })
+                    .collect()
+            })
             .collect()
     });
-    Image::new(icons[index].clone())
+    &variants[tint]
+}
+
+pub fn icon(index: usize, size: u32, selected: bool) -> Image {
+    Image::new(tinted_icons(selected as usize)[index].clone())
         .width(size)
         .height(size)
         .content_fit(ContentFit::Contain)
@@ -148,12 +161,245 @@ pub(super) fn profile_portrait(width: u32, skin: Option<&skin::Portraits>) -> Im
         .content_fit(ContentFit::Contain)
 }
 
-pub(super) fn navigation_portrait(skin: Option<&skin::Portraits>) -> Image {
+pub(super) fn navigation_portrait(skin: Option<&skin::Portraits>, size: u32) -> Image {
     Image::new(portraits(skin).navigation.clone())
-        .width(38)
-        .height(40)
+        .width(size)
+        .height(size)
         .content_fit(ContentFit::Contain)
 }
+
+/// Symbols the navigation strip does not carry, drawn as 16 × 16 pixel art so
+/// they stay crisp without shipping another asset.
+#[derive(Clone, Copy)]
+pub enum Glyph {
+    Grass,
+    Java,
+    Tag,
+    Chevron,
+    Minimize,
+    Maximize,
+    Restore,
+    Close,
+}
+
+const CLEAR: [u8; 4] = [0, 0, 0, 0];
+
+fn grass_ink(ink: char) -> [u8; 4] {
+    match ink {
+        'T' => [122, 181, 92, 255],
+        't' => [106, 163, 79, 255],
+        'G' => [86, 138, 66, 255],
+        'g' => [100, 155, 74, 255],
+        'L' => [98, 68, 45, 255],
+        'l' => [112, 79, 52, 255],
+        'R' => [139, 102, 68, 255],
+        'r' => [126, 92, 61, 255],
+        _ => CLEAR,
+    }
+}
+
+fn flat_ink(color: [u8; 4]) -> impl Fn(char) -> [u8; 4] {
+    move |ink| if ink == '.' { CLEAR } else { color }
+}
+
+fn pixel_icon(rows: &[&str; 16], ink: impl Fn(char) -> [u8; 4]) -> Handle {
+    let mut pixels = Vec::with_capacity(16 * 16 * 4);
+    for row in rows {
+        debug_assert_eq!(row.len(), 16, "glyph rows are 16 cells wide");
+        pixels.extend(row.chars().flat_map(&ink));
+    }
+    Handle::from_rgba(16, 16, pixels)
+}
+
+pub fn glyph(kind: Glyph, size: u32) -> Image {
+    static GRASS: OnceLock<Handle> = OnceLock::new();
+    static JAVA: OnceLock<Handle> = OnceLock::new();
+    static TAG: OnceLock<Handle> = OnceLock::new();
+    static CHEVRON_GLYPH: OnceLock<Handle> = OnceLock::new();
+    static WINDOW: OnceLock<Vec<Handle>> = OnceLock::new();
+    let handle = match kind {
+        Glyph::Grass => GRASS.get_or_init(|| pixel_icon(GRASS_BLOCK, grass_ink)),
+        Glyph::Java => JAVA.get_or_init(|| pixel_icon(JAVA_CUP, flat_ink([0x9a, 0xa8, 0xbc, 255]))),
+        Glyph::Tag => TAG.get_or_init(|| pixel_icon(FABRIC_TAG, flat_ink([0xff, 0xff, 0xff, 255]))),
+        Glyph::Chevron => {
+            CHEVRON_GLYPH.get_or_init(|| pixel_icon(CHEVRON, flat_ink([0xff, 0xff, 0xff, 255])))
+        }
+        Glyph::Minimize | Glyph::Maximize | Glyph::Restore | Glyph::Close => {
+            let window = WINDOW.get_or_init(|| {
+                [MINIMIZE, MAXIMIZE, RESTORE, CLOSE]
+                    .iter()
+                    .map(|rows| pixel_icon(rows, flat_ink([0xf1, 0xf4, 0xf9, 255])))
+                    .collect()
+            });
+            let index = match kind {
+                Glyph::Minimize => 0,
+                Glyph::Maximize => 1,
+                Glyph::Restore => 2,
+                _ => 3,
+            };
+            &window[index]
+        }
+    };
+    Image::new(handle.clone())
+        .width(size)
+        .height(size)
+        .content_fit(ContentFit::Contain)
+        // Nearest keeps the block edges sharp instead of smearing them.
+        .filter_method(iced::widget::image::FilterMethod::Nearest)
+}
+
+const GRASS_BLOCK: &[&str; 16] = &[
+    "........T.......",
+    "......TTtTT.....",
+    "....tTTtTTtTT...",
+    "...tTTtTTtTTtT..",
+    ".GtTTtTTtTTtTTtg",
+    ".gGGtTTtTTtTTGgg",
+    ".LGgGTtTTtTTGggR",
+    ".LLGGgGTtTgGggrR",
+    ".LLLLGGgggGgrRRR",
+    ".LLlLLLGgGrRRRRR",
+    ".lLLLLLLrRRRRRRr",
+    ".LLLLLlLRRRRRrRR",
+    "...LlLLLRRRrRR..",
+    "....LLLLRrRRR...",
+    "......LlRRR.....",
+    "........R.......",
+];
+
+const JAVA_CUP: &[&str; 16] = &[
+    "................",
+    ".....#...#......",
+    "......#.#.......",
+    ".....#...#......",
+    "................",
+    "...#########....",
+    "...#.......#....",
+    "...#.......####.",
+    "...#.......#..#.",
+    "...#.......#..#.",
+    "...#.......####.",
+    "...#.......#....",
+    "...#.......#....",
+    "...#########....",
+    "..############..",
+    "................",
+];
+
+const FABRIC_TAG: &[&str; 16] = &[
+    "................",
+    ".......#........",
+    "......###.......",
+    ".....#####......",
+    "....#######.....",
+    "...#########....",
+    "..##########....",
+    ".###..######....",
+    "####..######....",
+    ".###########....",
+    "..##########....",
+    "...#########....",
+    "....#######.....",
+    ".....#####......",
+    "......###.......",
+    "................",
+];
+
+const CHEVRON: &[&str; 16] = &[
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    ".###........###.",
+    "..###......###..",
+    "...###....###...",
+    "....###..###....",
+    ".....######.....",
+    "......####......",
+    ".......##.......",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+
+const MINIMIZE: &[&str; 16] = &[
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "...##########...",
+    "...##########...",
+    "................",
+    "................",
+    "................",
+];
+
+const MAXIMIZE: &[&str; 16] = &[
+    "................",
+    "..############..",
+    "..#..........#..",
+    "..#..........#..",
+    "..#..........#..",
+    "..#..........#..",
+    "..#..........#..",
+    "..#..........#..",
+    "..#..........#..",
+    "..#..........#..",
+    "..#..........#..",
+    "..#..........#..",
+    "..############..",
+    "................",
+    "................",
+    "................",
+];
+
+/// Two overlapping window outlines: the standard "restore" glyph.
+const RESTORE: &[&str; 16] = &[
+    "................",
+    ".....##########.",
+    ".....#........#.",
+    ".....#........#.",
+    ".....#........#.",
+    ".##########...#.",
+    ".#........#...#.",
+    ".#........#...#.",
+    ".#........#...#.",
+    ".#........#...#.",
+    ".#........#####.",
+    ".#........#.....",
+    ".#........#.....",
+    ".#........#.....",
+    ".##########.....",
+    "................",
+];
+
+const CLOSE: &[&str; 16] = &[
+    "................",
+    "................",
+    "................",
+    "...##......##...",
+    "....##....##....",
+    ".....##..##.....",
+    "......####......",
+    ".......##.......",
+    "......####......",
+    ".....##..##.....",
+    "....##....##....",
+    "...##......##...",
+    "..##........##..",
+    "................",
+    "................",
+    "................",
+];
 
 const PORTRAIT_WIDTH: u32 = 320;
 const PORTRAIT_HEIGHT: u32 = 400;

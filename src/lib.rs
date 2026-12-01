@@ -23,6 +23,8 @@ fn window_settings() -> iced::window::Settings {
     let settings = iced::window::Settings {
         size: iced::Size::new(1120.0, 720.0),
         min_size: Some(iced::Size::new(640.0, 440.0)),
+        // The header draws its own minimize, maximize and close controls.
+        decorations: false,
         exit_on_close_request: false,
         icon: Some(ui::art::window_icon()),
         ..Default::default()

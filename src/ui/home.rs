@@ -7,125 +7,374 @@ const MINECRAFT_FONT: iced::Font = iced::Font {
     ..iced::Font::with_name("Minecraft")
 };
 
-fn version_preview(state: &State) -> View {
-    let entry = &VERSIONS[state.selected];
-    let (width, height) = if state.compact {
-        (320, 160)
-    } else {
-        (440, 220)
-    };
-    let artwork = image(art::version_art(entry.cover).card.clone())
-        .content_fit(ContentFit::Fill)
-        .width(Fill)
-        .height(Fill);
-    let digits = |ink| {
-        text(entry.id)
-            .size(if state.compact { 24 } else { 32 })
-            .font(MINECRAFT_FONT)
-            .color(ink)
-    };
-    let label = stack![
-        container(digits(BASE)).padding(iced::Padding::new(0.).top(2).left(2)),
-        digits(iced::Color::WHITE),
-    ];
-    let card = stack![
-        artwork,
-        container(label)
-            .width(Fill)
-            .padding([8, 12])
-            .align_bottom(Fill)
-            .style(|_| {
-                let fade = iced::gradient::Linear::new(iced::Degrees(180.))
-                    .add_stop(0.55, BASE.scale_alpha(0.))
-                    .add_stop(1., BASE.scale_alpha(0.80));
-                container::Style::default().background(fade)
-            })
-    ]
-    .clip(true);
-    let focused = state.focus == Control::VersionPreview;
-    let preview = button(card)
-        .on_press(Message::Press(Control::VersionPreview))
-        .width(width)
-        .height(height)
-        .padding(3)
-        .clip(true)
-        .style(move |_, status| {
-            let mut style = control(false, focused, status);
-            let rim = match status {
-                button::Status::Hovered => CYAN,
-                button::Status::Pressed => PRIMARY_PRESSED,
-                _ => BLUE,
-            };
-            style.background = Some(rim.into());
-            style
-        });
-    container(preview).center_x(Fill).into()
+/// Shared height of the two dashboard cards, in logical pixels.
+const CARD_HEIGHT: u32 = 212;
+const CARD_PADDING: u16 = 16;
+
+/// Everything the hero leaves below itself: margins, info bar, gap, cards.
+/// `hero_size` subtracts it so the whole dashboard fits without scrolling.
+pub(super) const LOWER_HEIGHT: u32 = 18 + 100 + 20 + CARD_HEIGHT + 8;
+
+/// Split launch control widths: the main part, then main plus dropdown.
+fn play_widths(compact: bool) -> (u32, u32) {
+    let main = if compact { 176 } else { 230 };
+    (main, main + 3 + 52)
 }
 
-pub(super) fn view(state: &State) -> View {
+pub(super) fn view(state: &State, cover: Option<image::Handle>) -> View {
+    let lower = column![info_bar(state), dashboard(state)]
+        .spacing(20)
+        .padding(iced::Padding::new(18.).bottom(8.));
+    column![hero(state, cover), lower].width(Fill).into()
+}
+
+fn hero(state: &State, cover: Option<image::Handle>) -> View {
+    let (_, height) = hero_size(state.size);
     let entry = &VERSIONS[state.selected];
+    // The cached native-size cover once it is ready, the raw plane before that.
+    let plane = match cover {
+        Some(handle) => image(handle).content_fit(ContentFit::Fill),
+        None => image(art::version_art(entry.cover).card.clone()).content_fit(ContentFit::Cover),
+    }
+    .width(Fill)
+    .height(Fill);
+    let shade = container(Space::new().width(Fill).height(Fill))
+        .width(Fill)
+        .height(Fill)
+        .style(|_| {
+            let fade = iced::gradient::Linear::new(iced::Degrees(180.))
+                .add_stop(0.45, BASE.scale_alpha(0.))
+                .add_stop(1., BASE.scale_alpha(0.88));
+            container::Style {
+                background: Some(fade.into()),
+                ..Default::default()
+            }
+        });
     let compact = state.compact;
-    let head = row![
-        column![
-            text("MINECRAFT  /  JAVA EDITION").size(13).color(CYAN),
-            bold(entry.title, if compact { 24 } else { 34 })
-        ]
-        .spacing(4),
-        Space::new().width(Fill),
-        text("Local preview").size(14).color(MUTED)
+    // A short hero drops the display type so the whole stack still fits.
+    let tall = height >= 400;
+    let badge = container(
+        row![art::glyph(art::Glyph::Tag, 13), text("Fabric").size(13)]
+            .spacing(7)
+            .align_y(Alignment::Center)
+            .padding([5, 11]),
+    )
+    .style(|_| surface(SELECTED, BLUE, 100.));
+    let number = bold(entry.id, if tall { 80 } else { 46 });
+    let description = text(entry.title)
+        .size(if tall { 23 } else { 18 })
+        .color(SUB);
+    let accent = container(Space::new())
+        .width(if compact { 56 } else { 76 })
+        .height(3)
+        .style(|_| indicator(true));
+    let content = column![
+        badge,
+        column![number, description].spacing(6),
+        launch(state, tall),
+        accent
     ]
-    .align_y(Alignment::End);
-    let hero = column![head, version_preview(state)].spacing(if compact { 6 } else { 16 });
-    let hero = container(hero)
-        .padding(if compact { [10, 16] } else { [20, 28] })
+    .spacing(if tall { 20 } else { 14 })
+    .width(Fill);
+    let content = container(content)
+        .width(Fill)
+        .height(Fill)
+        .padding(
+            iced::Padding::new(0.)
+                .right(if compact { 32 } else { 56 })
+                .bottom(if tall { 30 } else { 10 })
+                .left(if compact { 32 } else { 56 }),
+        )
+        .align_y(Alignment::End)
+        .clip(true);
+    container(stack![plane, shade, content])
+        .width(Fill)
+        .height(height)
+        .clip(true)
+        .into()
+}
+
+/// The split PLAY control plus everything that reports or drives an install.
+fn launch(state: &State, tall: bool) -> View {
+    let version = VERSIONS[state.selected].id;
+    let (label, accent) = launch_button_label(state, version);
+    let compact = state.compact;
+    let (main_width, total_width) = play_widths(compact);
+    let height = if tall { 76 } else { 56 };
+    let focused = state.focus == Control::StartDownload;
+    let main = button(
+        container(
+            text(label)
+                .size(if tall { 22 } else { 18 })
+                .font(MINECRAFT_FONT),
+        )
+        .center(Fill),
+    )
+    .width(main_width)
+    .height(height)
+    .on_press_maybe(
+        state
+            .home_action_enabled()
+            .then_some(Message::Press(Control::StartDownload)),
+    )
+    .style(move |_, status| {
+        let mut style = launch_button_style(accent, focused, status);
+        style.border.radius = iced::border::Radius::default().left(RADIUS);
+        style
+    });
+    let dropdown_focused = state.focus == Control::VersionPreview;
+    let dropdown = button(art::glyph(art::Glyph::Chevron, 14))
+        .width(52)
+        .height(height)
+        .on_press(Message::Press(Control::VersionPreview))
+        .style(move |_, status| {
+            let mut style = launch_button_style(accent, dropdown_focused, status);
+            style.border.radius = iced::border::Radius::default().right(RADIUS);
+            style
+        });
+    column![
+        row![main, dropdown].spacing(3),
+        launch_status(state, total_width)
+    ]
+    .spacing(8)
+    .width(Fill)
+    .into()
+}
+
+fn info_bar(state: &State) -> View {
+    let account = state.accounts.active();
+    let (account_name, account_kind) = match account {
+        Some(account) => (
+            account.name().to_owned(),
+            format!("{} account", account.auth().label()),
+        ),
+        None => ("Signed out".to_owned(), "No account selected".to_owned()),
+    };
+    let (java_value, java_kind) = match &state.java {
+        Some((version, runtime)) => (
+            format!("Java {}", runtime.major),
+            if *version == VERSIONS[state.selected].id {
+                "From the last install"
+            } else {
+                "From an earlier install"
+            }
+            .to_owned(),
+        ),
+        None => (
+            "Not resolved yet".to_owned(),
+            "Resolved when a version is installed".to_owned(),
+        ),
+    };
+    let (news_value, news_source) = pages::headlines(&state.client_update)
+        .into_iter()
+        .next()
+        .map(|(source, body)| (body, source.to_owned()))
+        .unwrap_or_else(|| ("No announcements.".to_owned(), "Averion".to_owned()));
+    let sections = vec![
+        section(
+            art::navigation_portrait(state.skin.portraits(), 34).into(),
+            "ACCOUNT",
+            account_name,
+            account_kind,
+        ),
+        section(
+            art::glyph(art::Glyph::Java, 30).into(),
+            "JAVA RUNTIME",
+            java_value,
+            java_kind,
+        ),
+        section(art::logo(30).into(), "LATEST NEWS", news_value, news_source),
+    ];
+    let bar: View = if state.compact {
+        let mut list = column![].spacing(0);
+        for (index, item) in sections.into_iter().enumerate() {
+            if index > 0 {
+                list = list.push(separator());
+            }
+            list = list.push(container(item).width(Fill).padding([14, 18]));
+        }
+        list.into()
+    } else {
+        let mut row = row![].spacing(0);
+        for (index, item) in sections.into_iter().enumerate() {
+            if index > 0 {
+                row = row.push(
+                    container(Space::new())
+                        .width(1)
+                        .height(Fill)
+                        .style(|_| rule()),
+                );
+            }
+            row = row.push(
+                container(item)
+                    .width(Fill)
+                    .height(Fill)
+                    .padding([0, 20])
+                    .align_y(Alignment::Center),
+            );
+        }
+        row.height(100).into()
+    };
+    container(bar)
+        .width(Fill)
+        .style(|_| surface(CARD, EDGE, RADIUS))
+        .into()
+}
+
+fn section(icon: View, label: &'static str, value: String, kind: String) -> View {
+    row![
+        icon,
+        column![
+            text(label).size(11).color(MUTED),
+            bold(value, 17),
+            text(kind).size(13).color(SUB)
+        ]
+        .spacing(4)
+        .width(Fill)
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+fn dashboard(state: &State) -> View {
+    if state.compact {
+        return column![
+            versions_card(state, false),
+            announcements_card(state, false)
+        ]
+        .spacing(20)
+        .width(Fill)
+        .into();
+    }
+    row![versions_card(state, true), announcements_card(state, true)]
+        .spacing(20)
+        .width(Fill)
+        .height(CARD_HEIGHT)
+        .into()
+}
+
+fn card_shell(filled: bool, content: View) -> container::Container<'static, Message> {
+    let mut card = container(content)
+        .width(Length::FillPortion(if filled { 62 } else { 100 }))
+        .style(|_| surface(CARD, EDGE, RADIUS));
+    if filled {
+        card = card.height(Fill).clip(true);
+    }
+    card
+}
+
+fn card_header(state: &State, title: &'static str, destination: Page) -> View {
+    row![
+        bold(title, 18),
+        Space::new().width(Fill),
+        action(
+            state,
+            Control::Nav(destination),
+            text("View All  ›").size(14).color(CYAN),
+            false
+        )
+        .padding([4, 9])
+    ]
+    .align_y(Alignment::Center)
+    .into()
+}
+
+fn versions_card(state: &State, filled: bool) -> View {
+    let mut tiles = row![].spacing(10).width(Fill);
+    for index in state.home_versions() {
+        tiles = tiles.push(version_tile(state, index));
+    }
+    // Even height only matters when the two cards sit side by side.
+    let tiles = if filled {
+        container(tiles)
+            .width(Fill)
+            .height(Fill)
+            .align_y(Alignment::Center)
+    } else {
+        container(tiles).width(Fill)
+    };
+    let body = column![card_header(state, "Latest Versions", Page::Versions), tiles]
+        .spacing(14)
+        .padding(CARD_PADDING)
         .width(Fill);
-    let details = action(
-        state,
-        Control::Details,
-        text(if state.details_visible() {
-            "Hide details (F1)"
-        } else {
-            "Startup details (F1)"
-        })
-        .size(14),
-        false,
-    );
-    let mut actions = column![launch_control(state), details]
-        .align_x(Alignment::Center)
-        .spacing(4);
-    if state.details_visible() {
-        actions = actions.push(
-            text(concat!(
-                "Native Rust application started.   •   v",
-                env!("CARGO_PKG_VERSION"),
-                "   •   Interface: Iced   /   Renderer: tiny-skia"
-            ))
-            .size(14),
+    let body = if filled { body.height(Fill) } else { body };
+    card_shell(filled, body.into()).into()
+}
+
+fn announcements_card(state: &State, filled: bool) -> View {
+    let mut list = column![].spacing(10).width(Fill);
+    for (source, body) in pages::headlines(&state.client_update) {
+        list = list.push(
+            row![
+                art::glyph(art::Glyph::Grass, 30),
+                column![bold(source.to_owned(), 15), text(body).size(13).color(SUB)]
+                    .spacing(2)
+                    .width(Fill)
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .width(Fill),
         );
     }
-    let actions = container(actions)
-        .width(Fill)
-        .center_x(Fill)
-        .padding([8, 12]);
-    let news = action(state, Control::News, text("View news  ›").size(14), false);
-    let announcements = container(
-        column![
-            row![bold("Announcements", 18), Space::new().width(Fill), news]
-                .align_y(Alignment::Center),
-            super::pages::sources(compact)
-        ]
-        .spacing(4),
+    let list = if filled {
+        container(list)
+            .width(Fill)
+            .height(Fill)
+            .align_y(Alignment::Start)
+    } else {
+        container(list).width(Fill)
+    };
+    let body = column![card_header(state, "Announcements", Page::News), list]
+        .spacing(14)
+        .padding(CARD_PADDING)
+        .width(Fill);
+    let body = if filled { body.height(Fill) } else { body };
+    card_shell(filled, body.into()).into()
+}
+
+fn version_tile(state: &State, index: usize) -> View {
+    let entry = &VERSIONS[index];
+    let selected = index == state.selected;
+    let mut cover = stack![
+        image(art::version_art(entry.cover).card.clone())
+            .width(Fill)
+            .height(84)
+            .content_fit(ContentFit::Cover)
+            .border_radius(6)
+    ];
+    if selected {
+        cover = cover.push(
+            container(fabric_badge())
+                .width(Fill)
+                .height(84)
+                .padding(iced::Padding::new(6.).bottom(0)),
+        );
+    }
+    let meta = row![bold(entry.id, 15)]
+        .align_y(Alignment::Center)
+        .height(20);
+    action(
+        state,
+        Control::HomeVersion(index),
+        column![cover, meta].spacing(8),
+        selected,
     )
-    .padding([8, INSET as u16])
+    .padding(CARD_PADDING - 8)
     .width(Fill)
-    .style(|_| surface(PANEL.scale_alpha(0.95), EDGE, 12.));
-    let landscape = container(column![hero, actions])
-        .width(Fill)
-        .style(|_| surface(BASE.scale_alpha(0.48), EDGE, 12.));
-    container(column![landscape, announcements].spacing(if compact { 6 } else { GAP }))
-        .max_width(1180)
-        .center_x(Fill)
-        .into()
+    .clip(true)
+    .into()
+}
+
+fn fabric_badge() -> View {
+    container(
+        row![art::glyph(art::Glyph::Tag, 11), text("Fabric").size(11)]
+            .spacing(5)
+            .align_y(Alignment::Center)
+            .padding([3, 7]),
+    )
+    .style(|_| surface(BLUE, BLUE, 100.))
+    .into()
 }
 
 fn launch_button_label(state: &State, version: &str) -> (&'static str, iced::Color) {
@@ -156,8 +405,8 @@ fn launch_button_label(state: &State, version: &str) -> (&'static str, iced::Col
     }
 }
 
-fn launch_control(state: &State) -> View {
-    let width = if state.compact { 210 } else { 246 };
+/// Everything below the launch button: progress, status, retries and F1 details.
+fn launch_status(state: &State, width: u32) -> View {
     let version = VERSIONS[state.selected].id;
     let installed = state.installed.contains(version);
     let update = state
@@ -165,20 +414,8 @@ fn launch_control(state: &State) -> View {
         .as_ref()
         .filter(|update| update.version == version);
     let launch = &state.launch;
-    let (label, accent) = launch_button_label(state, version);
-    let label = text(label).size(20).font(MINECRAFT_FONT);
-    let focused = state.focus == Control::StartDownload;
-    let main = button(container(label).center(Fill))
-        .width(width)
-        .height(if state.compact { 44 } else { 52 })
-        .on_press_maybe(
-            state
-                .home_action_enabled()
-                .then_some(Message::Press(Control::StartDownload)),
-        )
-        .style(move |_, status| launch_button_style(accent, focused, status));
-    let controls = column![main].spacing(4).align_x(Alignment::Center);
-    let controls = match &state.installation {
+    let mut controls = column![].spacing(6).width(Fill);
+    match &state.installation {
         Installation::Idle => {
             let status = if launch.active() || launch.version == Some(version) {
                 if state.closing_after_game {
@@ -194,20 +431,21 @@ fn launch_control(state: &State) -> View {
             } else if let Some(update) = update {
                 format!("New Averion Client {} is available.", update.tag)
             } else if installed && state.accounts.active().is_none() {
-                "Choose or add an account under Profile to play.".into()
+                "Choose or add an account under Accounts to play.".into()
             } else if installed {
                 format!("Minecraft {version} with Fabric is installed.")
             } else {
                 "Download the selected Minecraft release with Fabric.".into()
             };
-            controls.push(text(status).size(14).color(MUTED))
+            controls = controls.push(status_line(status));
         }
         Installation::Failed { .. } if launch.active() => {
-            controls.push(text(launch.status.clone()).size(14).color(MUTED))
+            controls = controls.push(status_line(launch.status.clone()));
         }
-        Installation::Failed { error, .. } => controls
-            .push(text(error.to_string()).size(14).color(MUTED))
-            .push(download_action(state, "RETRY", None)),
+        Installation::Failed { error, .. } => {
+            controls = controls.push(status_line(error.to_string()));
+            controls = controls.push(download_action(state, "RETRY", None, width));
+        }
         Installation::Active {
             progress, cancel, ..
         } => {
@@ -266,28 +504,48 @@ fn launch_control(state: &State) -> View {
             } else {
                 None
             };
-            controls
-                .extend(bar)
-                .push(text(status).size(14).color(MUTED))
-                .extend(
-                    (!indicator.is_empty())
-                        .then(|| View::from(text(indicator).size(13).color(MUTED))),
-                )
-                .extend(
-                    cancel
-                        .is_some()
-                        .then(|| download_action(state, "CANCEL", Some(DANGER))),
-                )
+            controls = controls.extend(bar);
+            controls = controls.push(status_line(status));
+            if !indicator.is_empty() {
+                controls = controls.push(status_line(indicator));
+            }
+            if cancel.is_some() {
+                controls = controls.push(download_action(state, "CANCEL", Some(DANGER), width));
+            }
         }
-    };
-    controls
-        .extend(
-            state
-                .version_selection_error
-                .clone()
-                .map(|error| View::from(text(error).size(14).color(MUTED))),
-        )
-        .into()
+    }
+    if let Some(error) = state.version_selection_error.clone() {
+        controls = controls.push(status_line(error));
+    }
+    let details = action(
+        state,
+        Control::Details,
+        text(if state.details_visible() {
+            "Hide details (F1)"
+        } else {
+            "Startup details (F1)"
+        })
+        .size(13),
+        false,
+    )
+    .padding([4, 9]);
+    controls = controls.push(details);
+    if state.details_visible() {
+        controls = controls.push(
+            text(concat!(
+                "Native Rust application started.   •   v",
+                env!("CARGO_PKG_VERSION"),
+                "   •   Interface: Iced   /   Renderer: tiny-skia"
+            ))
+            .size(12)
+            .color(MUTED),
+        );
+    }
+    controls.into()
+}
+
+fn status_line(status: String) -> View {
+    text(status).size(13).color(MUTED).into()
 }
 
 fn launch_button_style(
@@ -322,14 +580,20 @@ fn launch_button_style(
     }
 }
 
-fn download_action(state: &State, label: &'static str, accent: Option<iced::Color>) -> View {
+fn download_action(
+    state: &State,
+    label: &'static str,
+    accent: Option<iced::Color>,
+    width: u32,
+) -> View {
     let control = action(
         state,
         Control::DownloadAction,
         text(label).size(14).font(MINECRAFT_FONT),
         false,
     )
-    .height(44);
+    .width(width)
+    .height(40);
     match accent {
         Some(accent) => {
             let focused = state.focus == Control::DownloadAction;
@@ -381,5 +645,22 @@ mod tests {
         state.launch.active = false;
         state.launch.repair = true;
         assert_eq!(launch_button_label(&state, version), ("REPAIR", DANGER));
+    }
+
+    #[test]
+    fn home_shows_five_distinct_families_around_the_selection() {
+        let mut state = State::default();
+        state.selected = VERSIONS
+            .iter()
+            .position(|version| version.id == "1.21.10")
+            .unwrap();
+        let tiles = state.home_versions();
+        assert_eq!(tiles.len(), 5);
+        let covers: Vec<_> = tiles.iter().map(|index| VERSIONS[*index].cover).collect();
+        let unique: std::collections::HashSet<_> = covers.iter().collect();
+        assert_eq!(unique.len(), covers.len(), "tiles must not repeat a cover");
+        assert!(covers.contains(&"1.21"));
+        // The selected patch is offered inside its own family tile.
+        assert_eq!(VERSIONS[tiles[2]].id, "1.21.10");
     }
 }

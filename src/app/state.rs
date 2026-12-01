@@ -8,17 +8,24 @@ use crate::{
 
 pub(crate) const MICROSOFT_SIGN_IN_ENABLED: bool = false;
 
+/// Logical size of the window, used to scale the Home hero.
+const STARTUP_SIZE: iced::Size = iced::Size::new(1120., 720.);
+
 pub struct State {
     pub page: Page,
     pub selected: usize,
     pub version_selection_error: Option<String>,
     pub focus: Control,
     pub compact: bool,
-    pub menu: bool,
+    pub size: iced::Size,
+    pub window: Option<iced::window::Id>,
+    pub maximized: bool,
     pub version_family: Option<usize>,
     pub motion: bool,
     pub installation: Installation,
     pub installed: HashSet<&'static str>,
+    /// Runtime resolved by the last successful install, keyed by its version.
+    pub java: Option<(&'static str, crate::mojang::Runtime)>,
     pub loading_local: bool,
     pub closing_after_game: bool,
     pub launch: super::game::Launch,
@@ -42,11 +49,14 @@ impl Default for State {
             version_selection_error: None,
             focus: Control::VersionPreview,
             compact: false,
-            menu: false,
+            size: STARTUP_SIZE,
+            window: None,
+            maximized: false,
             version_family: None,
             motion: true,
             installation: Installation::default(),
             installed: HashSet::new(),
+            java: None,
             loading_local: false,
             closing_after_game: false,
             launch: super::game::Launch::default(),
@@ -79,6 +89,28 @@ impl State {
             && !self.account_busy
     }
 
+    /// Five distinct version families centred on the selection. Each tile
+    /// offers the selected patch inside its own family, otherwise the newest.
+    pub fn home_versions(&self) -> Vec<usize> {
+        let covers: Vec<&'static str> = families().map(|family| family.cover).collect();
+        let window = 5.min(covers.len());
+        let focus = covers
+            .iter()
+            .position(|cover| *cover == VERSIONS[self.selected].cover)
+            .unwrap_or(0);
+        let start = focus.saturating_sub(window / 2).min(covers.len() - window);
+        covers[start..start + window]
+            .iter()
+            .map(|cover| {
+                patches(cover)
+                    .find(|(index, _)| *index == self.selected)
+                    .or_else(|| patches(cover).next())
+                    .map(|(index, _)| index)
+                    .unwrap_or(self.selected)
+            })
+            .collect()
+    }
+
     pub fn tabs(&self) -> Vec<Control> {
         if let Some(family) = self.version_family {
             let cover = families().nth(family).unwrap().cover;
@@ -86,16 +118,9 @@ impl State {
                 .chain(patches(cover).map(|(i, _)| Control::Version(i)))
                 .collect();
         }
-        let mut order = Vec::with_capacity(14);
-        if self.compact {
-            order.extend([Control::Nav(Page::Home), Control::Menu, Control::Profile]);
-            if self.menu {
-                order.extend(Page::NAVIGATION[1..].iter().copied().map(Control::Nav));
-            }
-        } else {
-            order.extend(Page::NAVIGATION.map(Control::Nav));
-            order.push(Control::Profile);
-        }
+        let mut order = Vec::with_capacity(18);
+        order.extend(Page::NAVIGATION.map(Control::Nav));
+        order.push(Control::Profile);
         match self.page {
             Page::Home => {
                 order.push(Control::VersionPreview);
@@ -106,6 +131,7 @@ impl State {
                     order.push(Control::DownloadAction);
                 }
                 order.extend([Control::Details, Control::News]);
+                order.extend(self.home_versions().into_iter().map(Control::HomeVersion));
             }
             Page::Versions => order.extend((0..families().count()).map(Control::VersionFamily)),
             Page::Mods => {
@@ -135,6 +161,11 @@ impl State {
             }
             _ => {}
         }
+        order.extend([
+            Control::WindowMinimize,
+            Control::WindowMaximize,
+            Control::WindowClose,
+        ]);
         order
     }
     pub fn cycle(&mut self, backwards: bool) {
@@ -150,26 +181,9 @@ impl State {
         };
         self.focus = order[next];
     }
-    pub fn resize(&mut self, compact: bool) {
-        if compact != self.compact {
-            self.compact = compact;
-            self.menu = false;
-            if !self.tabs().contains(&self.focus) {
-                self.focus = if self.page == Page::Accounts {
-                    Control::Profile
-                } else if compact {
-                    Control::Menu
-                } else {
-                    Control::Nav(self.page)
-                };
-            }
-        }
-    }
-    pub fn navigate(&mut self, page: Page) {
-        self.page = page;
-        self.version_family = None;
-        self.menu = false;
-        self.focus = match page {
+    /// Focus the page would rest on when nothing else holds it.
+    fn resting_focus(&self) -> Control {
+        match self.page {
             Page::Home => Control::VersionPreview,
             Page::Versions => Control::VersionFamily(
                 families()
@@ -178,9 +192,22 @@ impl State {
             ),
             Page::Settings => Control::Motion,
             Page::Accounts => Control::Profile,
-            _ if self.compact => Control::Menu,
-            _ => Control::Nav(page),
-        };
+            page => Control::Nav(page),
+        }
+    }
+
+    pub fn resize(&mut self, compact: bool) {
+        if compact != self.compact {
+            self.compact = compact;
+            if !self.tabs().contains(&self.focus) {
+                self.focus = self.resting_focus();
+            }
+        }
+    }
+    pub fn navigate(&mut self, page: Page) {
+        self.page = page;
+        self.version_family = None;
+        self.focus = self.resting_focus();
     }
     pub fn press(&mut self, control: Control) {
         if self.version_family.is_some() && !self.tabs().contains(&control) {
@@ -191,10 +218,6 @@ impl State {
             Control::Nav(_) => {}
             Control::Profile => self.navigate(Page::Accounts),
             Control::News => self.navigate(Page::News),
-            Control::Menu => {
-                self.focus = control;
-                self.menu = !self.menu;
-            }
             Control::VersionFamily(i) => {
                 if self.page == Page::Versions
                     && let Some(family) = families().nth(i)
@@ -219,6 +242,11 @@ impl State {
                 self.selected = i;
                 self.navigate(Page::Home);
             }
+            Control::HomeVersion(i) if i < VERSIONS.len() => {
+                self.selected = i;
+                self.navigate(Page::Home);
+                self.focus = Control::HomeVersion(i);
+            }
             Control::Details => {
                 self.focus = control;
                 self.toggle_details();
@@ -228,6 +256,7 @@ impl State {
                 self.motion = !self.motion;
             }
             Control::VersionPreview => self.navigate(Page::Versions),
+            Control::WindowMinimize | Control::WindowMaximize | Control::WindowClose => {}
             Control::StartDownload
             | Control::DownloadAction
             | Control::OfflineName
@@ -239,6 +268,7 @@ impl State {
             | Control::UpdateFabric
             | Control::OpenModsFolder
             | Control::BrowseMods => {}
+            Control::HomeVersion(_) => {}
         }
     }
 }
@@ -285,48 +315,42 @@ mod tests {
     }
 
     #[test]
-    fn compact_menu_restores_reachable_focus() {
+    fn compact_layout_keeps_every_page_reachable() {
         use crate::message::{Control, Page};
         let mut state = State::default();
         state.navigate(Page::Friends);
         state.resize(true);
-        assert_eq!(state.focus, Control::Menu);
-        state.press(Control::Menu);
         assert!(state.tabs().contains(&Control::Nav(Page::Friends)));
         state.cycle(true);
         assert!(state.tabs().contains(&state.focus));
         state.navigate(Page::Settings);
-        assert!(!state.menu);
+        assert!(state.tabs().contains(&Control::Motion));
         state.press(Control::Motion);
         assert!(!state.motion);
     }
 
     #[test]
-    fn accounts_are_only_reachable_from_the_profile_control() {
+    fn accounts_are_reachable_from_the_sidebar_and_the_profile_control() {
         use crate::message::{Control, Page};
 
         let mut state = State::default();
         for compact in [false, true] {
             state.navigate(Page::Home);
             state.resize(compact);
-            if compact {
-                state.press(Control::Menu);
-            }
             let tabs = state.tabs();
             assert!(tabs.contains(&Control::Profile));
-            assert!(!tabs.contains(&Control::Nav(Page::Accounts)));
+            assert!(tabs.contains(&Control::Nav(Page::Accounts)));
             state.press(Control::Nav(Page::Accounts));
-            assert_eq!(state.page, Page::Home);
+            assert_eq!(
+                (state.page, state.focus),
+                (Page::Accounts, Control::Profile)
+            );
             state.press(Control::Profile);
             assert_eq!(
                 (state.page, state.focus),
                 (Page::Accounts, Control::Profile)
             );
-            assert!(!state.menu);
         }
-        state.press(Control::Menu);
-        state.resize(false);
-        assert_eq!(state.focus, Control::Profile);
     }
 
     #[test]

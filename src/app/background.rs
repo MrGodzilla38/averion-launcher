@@ -22,8 +22,9 @@ pub struct Background {
 impl Background {
     fn key(&self, family: &'static str) -> Option<Key> {
         let scale = self.scale?;
-        let width = (self.size.width * scale).round() as u32;
-        let height = (self.size.height * scale).round() as u32;
+        let (logical_width, logical_height) = crate::ui::hero_size(self.size);
+        let width = (logical_width as f32 * scale).round() as u32;
+        let height = (logical_height as f32 * scale).round() as u32;
 
         // Keep a single native-size copy up to 4K. Larger windows use the source.
         (width > 0 && height > 0 && u64::from(width) * u64::from(height) <= 3840 * 2160).then_some(
@@ -83,7 +84,7 @@ impl Background {
 fn resize_cover(key: Key) -> Option<Handle> {
     // Composite the source over the window canvas once, before upscaling.
     let base = BASE.into_rgba8();
-    let mut pixels = version_art(key.family).sky.to_vec();
+    let mut pixels = version_art(key.family).pixels.to_vec();
     for pixel in pixels.as_chunks_mut::<4>().0 {
         let alpha = u16::from(pixel[3]);
         for (channel, base) in pixel[..3].iter_mut().zip(base) {
@@ -92,11 +93,12 @@ fn resize_cover(key: Key) -> Option<Handle> {
         }
         pixel[3] = 255;
     }
-    let source = PixmapRef::from_bytes(&pixels, 256, 144)?;
+    let source = PixmapRef::from_bytes(&pixels, 320, 180)?;
     let mut target = Pixmap::new(key.width, key.height)?;
-    let scale = (key.width as f32 / 256.).max(key.height as f32 / 144.);
-    let x = (key.width as f32 - 256. * scale) / 2.;
-    let y = (key.height as f32 - 144. * scale) / 2.;
+    let scale = (key.width as f32 / 320.).max(key.height as f32 / 180.);
+    let x = (key.width as f32 - 320. * scale) / 2.;
+    // The hero is much wider than the cover, so keep slightly more sky than ground.
+    let y = (key.height as f32 - 180. * scale) * 0.45;
     target.draw_pixmap(
         0,
         0,
@@ -117,9 +119,10 @@ mod tests {
 
     #[test]
     fn native_cover_fills_the_target_and_stale_results_are_hidden() {
+        let size = Size::new(1120., 720.);
         let mut background = Background {
-            size: Size::new(96., 64.),
-            scale: Some(1.5),
+            size,
+            scale: Some(1.),
             ..Background::default()
         };
         let key = background.key("1.20").unwrap();
@@ -133,7 +136,11 @@ mod tests {
         else {
             panic!("expected an RGBA background");
         };
-        assert_eq!((*width, *height), (144, 96));
+        assert_eq!(
+            (*width, *height),
+            crate::ui::hero_size(size),
+            "the hero band is rendered at its exact logical size"
+        );
         assert!(
             pixels
                 .as_chunks::<4>()

@@ -54,40 +54,51 @@ fn hero(state: &State, cover: Option<image::Handle>) -> View {
     // A short hero drops the display type so the whole stack still fits.
     let tall = height >= 400;
     let badge = container(
-        row![art::glyph(art::Glyph::Tag, 13), text("Fabric").size(13)]
-            .spacing(7)
-            .align_y(Alignment::Center)
-            .padding([5, 11]),
+        row![
+            art::glyph(art::Glyph::Tag, if tall { 18 } else { 13 }),
+            text("Fabric").size(if tall { 18 } else { 13 })
+        ]
+        .spacing(7)
+        .align_y(Alignment::Center)
+        .padding(if tall { [9, 14] } else { [5, 11] }),
     )
     .style(|_| surface(SELECTED, BLUE, 100.));
-    let number = bold(entry.id, if tall { 80 } else { 46 });
+    let number = text(entry.id)
+        .size(if tall { 80 } else { 46 })
+        .font(MINECRAFT_FONT);
     let description = text(entry.title)
         .size(if tall { 23 } else { 18 })
         .color(SUB);
-    let accent = container(Space::new())
-        .width(if compact { 56 } else { 76 })
-        .height(3)
-        .style(|_| indicator(true));
-    let content = column![
-        badge,
-        column![number, description].spacing(6),
-        launch(state, tall),
-        accent
-    ]
-    .spacing(if tall { 20 } else { 14 })
-    .width(Fill);
+    // Keep version identity on the left and the primary action at the lower
+    // right, matching the wide launcher composition in the design reference.
+    let identity = column![badge, column![number, description].spacing(6)]
+        .spacing(if tall { 20 } else { 14 })
+        .width(Fill);
+    let content = row![identity, launch(state, tall)]
+        .spacing(if compact { 20 } else { 32 })
+        .align_y(Alignment::End)
+        .width(Fill);
     let content = container(content)
         .width(Fill)
         .height(Fill)
         .padding(
             iced::Padding::new(0.)
-                .right(if compact { 32 } else { 56 })
-                .bottom(if tall { 30 } else { 10 })
-                .left(if compact { 32 } else { 56 }),
+                .right(if compact { 28 } else { 42 })
+                .bottom(if tall { 28 } else { 18 })
+                .left(if compact { 28 } else { 42 }),
         )
         .align_y(Alignment::End)
         .clip(true);
-    container(stack![plane, shade, content])
+    let accent = container(Space::new())
+        .width(if compact { 72 } else { 108 })
+        .height(3)
+        .style(|_| indicator(true));
+    let accent = container(accent)
+        .width(Fill)
+        .height(Fill)
+        .align_x(Alignment::Start)
+        .align_y(Alignment::End);
+    container(stack![plane, shade, content, accent])
         .width(Fill)
         .height(height)
         .clip(true)
@@ -101,12 +112,20 @@ fn launch(state: &State, tall: bool) -> View {
     let compact = state.compact;
     let (main_width, total_width) = play_widths(compact);
     let height = if tall { 76 } else { 56 };
+    let icon_size = if tall { 22 } else { 18 };
     let focused = state.focus == Control::StartDownload;
     let main = button(
         container(
-            text(label)
-                .size(if tall { 22 } else { 18 })
-                .font(MINECRAFT_FONT),
+            row![
+                container(text(launch_button_icon(label)).size(icon_size))
+                    .width(if tall { 28 } else { 24 })
+                    .height(Fill)
+                    .align_x(Alignment::Center)
+                    .align_y(Alignment::Center),
+                text(label).size(icon_size).font(MINECRAFT_FONT)
+            ]
+            .spacing(14)
+            .align_y(Alignment::Center),
         )
         .center(Fill),
     )
@@ -137,7 +156,7 @@ fn launch(state: &State, tall: bool) -> View {
         launch_status(state, total_width)
     ]
     .spacing(8)
-    .width(Fill)
+    .width(total_width)
     .into()
 }
 
@@ -183,7 +202,12 @@ fn info_bar(state: &State) -> View {
             java_value,
             java_kind,
         ),
-        section(art::logo(30).into(), "LATEST NEWS", news_value, news_source),
+        section(
+            art::icon(Page::News as usize, 30, false).into(),
+            "LATEST NEWS",
+            news_value,
+            news_source,
+        ),
     ];
     let bar: View = if state.compact {
         let mut list = column![].spacing(0);
@@ -254,9 +278,13 @@ fn dashboard(state: &State) -> View {
         .into()
 }
 
-fn card_shell(filled: bool, content: View) -> container::Container<'static, Message> {
+fn card_shell(filled: bool, wide: bool, content: View) -> container::Container<'static, Message> {
     let mut card = container(content)
-        .width(Length::FillPortion(if filled { 62 } else { 100 }))
+        .width(Length::FillPortion(if filled {
+            if wide { 62 } else { 38 }
+        } else {
+            100
+        }))
         .style(|_| surface(CARD, EDGE, RADIUS));
     if filled {
         card = card.height(Fill).clip(true);
@@ -266,12 +294,13 @@ fn card_shell(filled: bool, content: View) -> container::Container<'static, Mess
 
 fn card_header(state: &State, title: &'static str, destination: Page) -> View {
     row![
-        bold(title, 18),
+        art::icon(destination as usize, 24, false),
+        bold(title, 20),
         Space::new().width(Fill),
         action(
             state,
             Control::Nav(destination),
-            text("View All  ›").size(14).color(CYAN),
+            text("View All  →").size(14).color(BLUE),
             false
         )
         .padding([4, 9])
@@ -281,9 +310,20 @@ fn card_header(state: &State, title: &'static str, destination: Page) -> View {
 }
 
 fn versions_card(state: &State, filled: bool) -> View {
+    let content_width = (state.size.width - SIDEBAR_WIDTH as f32 - 36.).max(320.);
+    let card_width = if filled {
+        (content_width - 20.) * 0.62
+    } else {
+        content_width
+    };
+    // The button adds 8 px padding on both sides. Size each image explicitly
+    // so its 16:9 source cannot force the row wider than the available card.
+    let tile_width = ((card_width - 2. * CARD_PADDING as f32 - 20. - 2.) / 3. - 16.)
+        .floor()
+        .max(32.) as u32;
     let mut tiles = row![].spacing(10).width(Fill);
-    for index in state.home_versions() {
-        tiles = tiles.push(version_tile(state, index));
+    for index in 0..VERSIONS.len().min(3) {
+        tiles = tiles.push(version_tile(state, index, tile_width));
     }
     // Even height only matters when the two cards sit side by side.
     let tiles = if filled {
@@ -299,18 +339,26 @@ fn versions_card(state: &State, filled: bool) -> View {
         .padding(CARD_PADDING)
         .width(Fill);
     let body = if filled { body.height(Fill) } else { body };
-    card_shell(filled, body.into()).into()
+    card_shell(filled, true, body.into()).into()
 }
 
 fn announcements_card(state: &State, filled: bool) -> View {
     let mut list = column![].spacing(10).width(Fill);
-    for (source, body) in pages::headlines(&state.client_update) {
+    let headlines = pages::headlines(&state.client_update);
+    let featured = headlines
+        .iter()
+        .find(|(source, _)| *source == "Averion")
+        .or_else(|| headlines.first());
+    if let Some((source, body)) = featured {
         list = list.push(
             row![
-                art::glyph(art::Glyph::Grass, 30),
-                column![bold(source.to_owned(), 15), text(body).size(13).color(SUB)]
-                    .spacing(2)
-                    .width(Fill)
+                art::glyph(art::Glyph::Grass, 48),
+                column![
+                    bold((*source).to_owned(), 17),
+                    text(body.clone()).size(15).color(SUB)
+                ]
+                .spacing(2)
+                .width(Fill)
             ]
             .spacing(12)
             .align_y(Alignment::Center)
@@ -330,24 +378,25 @@ fn announcements_card(state: &State, filled: bool) -> View {
         .padding(CARD_PADDING)
         .width(Fill);
     let body = if filled { body.height(Fill) } else { body };
-    card_shell(filled, body.into()).into()
+    card_shell(filled, false, body.into()).into()
 }
 
-fn version_tile(state: &State, index: usize) -> View {
+fn version_tile(state: &State, index: usize, width: u32) -> View {
     let entry = &VERSIONS[index];
     let selected = index == state.selected;
+    let image_width = width;
     let mut cover = stack![
         image(art::version_art(entry.cover).card.clone())
-            .width(Fill)
-            .height(84)
-            .content_fit(ContentFit::Cover)
+            .width(image_width)
+            .height(70)
+            .content_fit(ContentFit::Fill)
             .border_radius(6)
     ];
     if selected {
         cover = cover.push(
             container(fabric_badge())
-                .width(Fill)
-                .height(84)
+                .width(image_width)
+                .height(70)
                 .padding(iced::Padding::new(6.).bottom(0)),
         );
     }
@@ -361,7 +410,7 @@ fn version_tile(state: &State, index: usize) -> View {
         selected,
     )
     .padding(CARD_PADDING - 8)
-    .width(Fill)
+    .width(width + 16)
     .clip(true)
     .into()
 }
@@ -402,6 +451,20 @@ fn launch_button_label(state: &State, version: &str) -> (&'static str, iced::Col
         ("PLAY", SUCCESS)
     } else {
         ("DOWNLOAD", BLUE)
+    }
+}
+
+fn launch_button_icon(label: &str) -> &'static str {
+    match label {
+        "PLAY" => "▶",
+        "DOWNLOAD" => "⬇",
+        "LOADING" => "◌",
+        "INSTALLING" => "↓",
+        "STARTING" => "◷",
+        "RUNNING" => "●",
+        "REPAIR" => "⚙",
+        "UPDATE" => "↑",
+        _ => "•",
     }
 }
 
@@ -562,11 +625,11 @@ fn launch_button_style(
     };
     let (fill, ink) = match status {
         button::Status::Disabled => (blend(PANEL, 0.85), accent),
-        button::Status::Hovered if accent == BLUE => (PRIMARY_HOVER, PANEL),
-        button::Status::Pressed if accent == BLUE => (PRIMARY_PRESSED, PANEL),
+        button::Status::Hovered if accent == BLUE => (PRIMARY_HOVER, TEXT),
+        button::Status::Pressed if accent == BLUE => (PRIMARY_PRESSED, TEXT),
         button::Status::Hovered => (blend(iced::Color::WHITE, 0.18), PANEL),
         button::Status::Pressed => (blend(PANEL, 0.15), PANEL),
-        button::Status::Active => (accent, PANEL),
+        button::Status::Active => (accent, if accent == BLUE { TEXT } else { PANEL }),
     };
     button::Style {
         background: Some(fill.into()),
@@ -608,6 +671,24 @@ fn download_action(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launch_button_states_have_distinct_icons_and_keep_the_play_arrow() {
+        let labels = [
+            "PLAY",
+            "DOWNLOAD",
+            "LOADING",
+            "INSTALLING",
+            "STARTING",
+            "RUNNING",
+            "REPAIR",
+            "UPDATE",
+        ];
+        let icons: std::collections::HashSet<_> =
+            labels.map(launch_button_icon).into_iter().collect();
+        assert_eq!(icons.len(), labels.len());
+        assert_eq!(launch_button_icon("PLAY"), "▶");
+    }
 
     #[test]
     fn launch_button_pairs_labels_with_activity_colors() {

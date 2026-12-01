@@ -6,7 +6,6 @@ use iced::{
 
 pub const BASE: Color = color!(0x0d1522);
 pub const PANEL: Color = color!(0x121d2c);
-pub const HEADER: Color = color!(0x0e1725);
 pub const CARD: Color = color!(0x182336);
 pub const HOVER: Color = color!(0x22314a);
 pub const SELECTED: Color = color!(0x1d2d46);

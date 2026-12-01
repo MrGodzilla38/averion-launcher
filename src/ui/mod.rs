@@ -11,11 +11,15 @@ use crate::{
     theme::*,
 };
 use iced::{
-    Alignment, Background, ContentFit, Element, Fill, Length,
+    Alignment, Background, ContentFit, Element, Fill, Font, Length,
     widget::{Space, button, column, container, image, mouse_area, row, scrollable, stack, text},
 };
 
 type View = Element<'static, Message>;
+const BRAND_FONT: Font = Font {
+    weight: iced::font::Weight::Bold,
+    ..Font::with_name("Minecraft")
+};
 
 pub fn version_columns(compact: bool) -> usize {
     if compact { 2 } else { 3 }
@@ -25,7 +29,7 @@ pub fn version_columns(compact: bool) -> usize {
 /// tall enough to leave room for everything the dashboard needs below it.
 pub fn hero_size(size: iced::Size) -> (u32, u32) {
     let width = (size.width - SIDEBAR_WIDTH as f32).max(320.);
-    let height = (size.height - HEADER_HEIGHT as f32 - home::LOWER_HEIGHT as f32).clamp(260., 560.);
+    let height = (size.height - home::LOWER_HEIGHT as f32).clamp(260., 640.);
     (width.round() as u32, height.round() as u32)
 }
 
@@ -87,7 +91,7 @@ fn sidebar(state: &State) -> View {
     let brand = container(
         row![
             art::logo(if dense { 26 } else { 34 }),
-            bold("AVERION", if dense { 16 } else { 19 })
+            bold("AVERION", if dense { 16 } else { 19 }).font(BRAND_FONT)
         ]
         .spacing(10)
         .align_y(Alignment::Center)
@@ -141,9 +145,9 @@ fn sidebar(state: &State) -> View {
 
 fn window_button(state: &State, id: Control, glyph: art::Glyph, close: bool) -> View {
     let focused = state.focus == id;
-    button(art::glyph(glyph, 16))
-        .width(40)
-        .height(34)
+    button(art::glyph(glyph, 12))
+        .width(32)
+        .height(28)
         .padding(0)
         .on_press(Message::Press(id))
         .style(move |_, status| window_button_style(close, focused, status))
@@ -151,26 +155,6 @@ fn window_button(state: &State, id: Control, glyph: art::Glyph, close: bool) -> 
 }
 
 fn header(state: &State) -> View {
-    let account = state.accounts.active();
-    let nickname = account.map_or("Profile", crate::account::Account::name);
-    let auth = account.map_or("Signed out", |account| account.auth().label());
-    let profile = action(
-        state,
-        Control::Profile,
-        row![
-            art::navigation_portrait(state.skin.portraits(), 34),
-            column![
-                bold(nickname.to_owned(), 15),
-                text(auth).size(12).color(SUB)
-            ]
-            .spacing(2),
-            art::glyph(art::Glyph::Chevron, 12)
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center),
-        false,
-    )
-    .padding([8, 12]);
     let controls = row![
         window_button(state, Control::WindowMinimize, art::Glyph::Minimize, false),
         window_button(
@@ -187,19 +171,27 @@ fn header(state: &State) -> View {
     ]
     .spacing(2)
     .align_y(Alignment::Center);
-    let content = row![profile, Space::new().width(Fill), controls]
-        .spacing(14)
+    let content = row![Space::new().width(Fill), controls]
+        .spacing(8)
         .align_y(Alignment::Center)
         .height(Fill)
         .padding(iced::Padding::new(0.).right(14).left(18));
+    let shade = iced::gradient::Linear::new(iced::Degrees(0.))
+        .add_stop(0., BASE.scale_alpha(0.42))
+        .add_stop(0.5, BASE.scale_alpha(0.20))
+        .add_stop(1., BASE.scale_alpha(0.));
     // Presses on the buttons are captured first, so the rest drags the window.
-    let draggable = mouse_area(
-        container(content)
-            .width(Fill)
-            .height(Fill)
-            .style(|_| surface(HEADER, EDGE, 0.)),
-    )
-    .on_press(Message::DragWindow);
+    let draggable =
+        mouse_area(
+            container(content)
+                .width(Fill)
+                .height(Fill)
+                .style(move |_| container::Style {
+                    background: Some(shade.into()),
+                    ..Default::default()
+                }),
+        )
+        .on_press(Message::DragWindow);
     container(draggable)
         .width(Fill)
         .height(HEADER_HEIGHT)
@@ -230,12 +222,12 @@ pub fn shell(state: &State, arrival: f32, hero: Option<image::Handle>) -> View {
     } else {
         body
     };
-    let main = row![
-        sidebar(state),
-        column![header(state), body].width(Fill).height(Fill)
-    ]
-    .width(Fill)
-    .height(Fill);
+    let content: View = if state.page == Page::Home {
+        stack![body, header(state)].width(Fill).height(Fill).into()
+    } else {
+        column![header(state), body].width(Fill).height(Fill).into()
+    };
+    let main = row![sidebar(state), content].width(Fill).height(Fill);
     let mut layers = stack![main];
     if let Some(family) = state.version_family {
         layers = layers.push(pages::version_popup(state, family));

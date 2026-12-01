@@ -120,7 +120,6 @@ impl State {
         }
         let mut order = Vec::with_capacity(18);
         order.extend(Page::NAVIGATION.map(Control::Nav));
-        order.push(Control::Profile);
         match self.page {
             Page::Home => {
                 order.push(Control::VersionPreview);
@@ -191,7 +190,7 @@ impl State {
                     .unwrap(),
             ),
             Page::Settings => Control::Motion,
-            Page::Accounts => Control::Profile,
+            Page::Accounts => Control::Nav(Page::Accounts),
             page => Control::Nav(page),
         }
     }
@@ -330,7 +329,7 @@ mod tests {
     }
 
     #[test]
-    fn accounts_are_reachable_from_the_sidebar_and_the_profile_control() {
+    fn accounts_are_reachable_from_the_sidebar_without_a_profile_header_control() {
         use crate::message::{Control, Page};
 
         let mut state = State::default();
@@ -338,17 +337,17 @@ mod tests {
             state.navigate(Page::Home);
             state.resize(compact);
             let tabs = state.tabs();
-            assert!(tabs.contains(&Control::Profile));
+            assert!(!tabs.contains(&Control::Profile));
             assert!(tabs.contains(&Control::Nav(Page::Accounts)));
             state.press(Control::Nav(Page::Accounts));
             assert_eq!(
                 (state.page, state.focus),
-                (Page::Accounts, Control::Profile)
+                (Page::Accounts, Control::Nav(Page::Accounts))
             );
-            state.press(Control::Profile);
+            state.press(Control::Nav(Page::Accounts));
             assert_eq!(
                 (state.page, state.focus),
-                (Page::Accounts, Control::Profile)
+                (Page::Accounts, Control::Nav(Page::Accounts))
             );
         }
     }

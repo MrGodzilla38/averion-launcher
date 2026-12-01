@@ -110,6 +110,14 @@ impl Launcher {
         let version = VERSIONS[self.state.selected].id;
         let repairing = self.state.launch.version == Some(version) && self.state.launch.repair;
         if self.state.installed.contains(version) && !repairing {
+            if self
+                .state
+                .client_update
+                .as_ref()
+                .is_some_and(|update| update.version == version)
+            {
+                return self.install_selected(version, false);
+            }
             if self.state.accounts.active().is_none() {
                 self.state.focus = Control::Profile;
                 return operation::snap_to("body", RelativeOffset::START);
@@ -193,8 +201,10 @@ impl Launcher {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let reselect = matches!(message, Message::Press(Control::Version(_)));
         let previous_page = self.state.page;
         let task = self.update_state(message);
+        let check = reselect.then(|| self.check_client_update());
         let name = self
             .state
             .accounts
@@ -204,10 +214,28 @@ impl Launcher {
             self.state.page == Page::Accounts && previous_page != Page::Accounts,
             name,
         );
-        match skin {
-            Some(skin) => Task::batch([task, skin]),
-            None => task,
+        let mut tasks = vec![task];
+        if let Some(check) = check {
+            tasks.push(check);
         }
+        if let Some(skin) = skin {
+            tasks.push(skin);
+        }
+        Task::batch(tasks)
+    }
+
+    /// Asks GitHub for the newest Averion Client release in the background;
+    /// the result arrives as `Message::ClientUpdate`.
+    fn check_client_update(&self) -> Task<Message> {
+        let version = VERSIONS[self.state.selected].id;
+        let mojang = self.mojang.clone();
+        Task::perform(
+            async move {
+                let directory = GameDirectory::discover().ok()?;
+                mojang.check_client_update(&directory, version).await
+            },
+            Message::ClientUpdate,
+        )
     }
 
     fn update_state(&mut self, message: Message) -> Task<Message> {
@@ -341,6 +369,10 @@ impl Launcher {
                     }
                     Err(error) => self.state.account_status = error,
                 }
+                return self.check_client_update();
+            }
+            Message::ClientUpdate(update) => {
+                self.state.client_update = update;
                 return Task::none();
             }
             Message::Launch(event) => {
@@ -442,6 +474,8 @@ impl Launcher {
                 let finished = matches!(event, installation::Event::Finished(_));
                 if let Some((version, _runtime)) = self.state.installation.update(event) {
                     self.state.installed.insert(version);
+                    // A successful install consumed the pending update.
+                    self.state.client_update = None;
                     if self.state.launch.version == Some(version) {
                         self.state.launch = game::Launch::default();
                     }

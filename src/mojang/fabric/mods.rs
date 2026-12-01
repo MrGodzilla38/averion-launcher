@@ -3,6 +3,7 @@
 mod metadata;
 
 use super::{Error, Hash, Install, Jar, ManagedMod, loader, trusted_url};
+use crate::http::Https;
 use metadata::{Mod, ModSet, Versions, matches};
 use reqwest::Url;
 use serde::Deserialize;
@@ -14,6 +15,22 @@ const FABRIC_API: &str = "P7dR8mSH";
 const RELEASES: &str = "https://api.github.com/repos/MrGodzilla38/averion-client/releases";
 const ASSETS: &str = "https://github.com/MrGodzilla38/averion-client/releases/download";
 const MAX_API_CANDIDATES: usize = 64;
+
+// Alternative source once https://modrinth.com/project/averion-client/ is
+// approved, the startup check can swap the GitHub call below for a Modrinth
+// query and keep everything else unchanged:
+//
+//     let mut url = trusted_url(
+//         "https://api.modrinth.com/v2/project/averion-client/version",
+//         &["api.modrinth.com"],
+//     )?;
+//     let versions: Vec<Version> = install.json(url, 4 * 1024 * 1024).await?;
+//     let newest = versions.iter().max_by(|a, b| a.date_published.cmp(&b.date_published))?;
+//     let file = newest.files.iter().find(|file| file.primary)?;
+//     let digest = file.hashes.sha512; // compare against the recorded digest
+//
+// `Version`, `ModrinthFile` and `Hashes` above already model that payload, so
+// only the source URL and the digest algorithm change.
 
 pub(super) struct Curated {
     project: &'static str,
@@ -178,6 +195,42 @@ pub(super) async fn install(
     Err(Error::Fabric(
         "No published Averion Client, Fabric Loader and Fabric API combination matches this Minecraft version",
     ))
+}
+
+/// Newest published Averion Client release for `game` without downloading
+/// anything: `(tag, jar SHA-256)` when one exists, `Ok(None)` otherwise.
+pub(super) async fn check_update(
+    https: &Https,
+    game: &str,
+) -> Result<Option<(String, String)>, Error> {
+    let expected = format!("averion-client-{game}.jar");
+    let mut url = trusted_url(RELEASES, &["api.github.com"])?;
+    url.query_pairs_mut().append_pair("per_page", "1");
+    let bytes = https
+        .metadata(url, 4 * 1024 * 1024)
+        .await
+        .map_err(Error::Https)?;
+    let releases: Vec<Release> =
+        serde_json::from_slice(&bytes).map_err(|_| Error::Invalid("Fabric distribution JSON"))?;
+    let Some(release) = releases
+        .into_iter()
+        .find(|release| !release.draft && !release.prerelease && release.published_at.is_some())
+    else {
+        return Ok(None);
+    };
+    let Some(asset) = release.assets.iter().find(|asset| asset.name == expected) else {
+        return Ok(None);
+    };
+    // Full asset validation (tag, URL, SHA-256) before the digest is read back.
+    let (_file, _url) = client_asset(&release, asset, &expected)?;
+    let tag = release.tag_name.clone();
+    let digest = asset
+        .digest
+        .as_deref()
+        .and_then(|digest| digest.strip_prefix("sha256:"))
+        .ok_or(Error::Invalid("Averion Client release SHA-256"))?
+        .to_ascii_lowercase();
+    Ok(Some((tag, digest)))
 }
 
 fn client_asset(release: &Release, asset: &Asset, expected: &str) -> Result<(Jar, Url), Error> {

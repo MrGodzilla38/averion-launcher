@@ -68,6 +68,7 @@ pub enum Message {
     CloseRequested(iced::window::Id),
     Installation(crate::app::installation::Event),
     LocalReady(Vec<&'static str>, Result<crate::account::Accounts, String>),
+    ClientUpdate(Option<crate::mojang::ClientUpdate>),
     ModsOpened(Result<(), String>),
     OfflineNameChanged(String),
     AccountProgress(crate::account::microsoft::Stage),

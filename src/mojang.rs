@@ -919,6 +919,34 @@ pub(crate) fn has_installation_record(directory: &GameDirectory, id: &str) -> bo
     }
 }
 
+/// A newer published Averion Client release than the recorded installation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClientUpdate {
+    /// Version the check ran for, so a stale result never matches another selection.
+    pub(crate) version: &'static str,
+    pub(crate) tag: String,
+}
+
+impl Mojang {
+    /// Startup check for a newer Averion Client release: compares the recorded
+    /// jar digest with the newest published one. Any failure means "no update"
+    /// so opening the launcher never waits on GitHub.
+    pub(crate) async fn check_client_update(
+        &self,
+        directory: &GameDirectory,
+        game: &'static str,
+    ) -> Option<ClientUpdate> {
+        let local = match record::load(&directory.version_path(game)) {
+            Ok(Some(record)) => record.fabric?.client_digest()?.to_owned(),
+            Ok(None) | Err(_) => return None,
+        };
+        let (tag, digest) = fabric::check_client_update(&self.https, game)
+            .await
+            .ok()??;
+        (digest != local).then_some(ClientUpdate { version: game, tag })
+    }
+}
+
 /// Full pre-launch validation: every file the game will read must exist with
 /// the recorded size, the client JAR and asset index must match their SHA-1,
 /// the assembled natives must be present and the asset index must resolve to

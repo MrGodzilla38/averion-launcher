@@ -200,6 +200,15 @@ pub(super) async fn install(
     Ok(fabric)
 }
 
+/// Newest published Averion Client release without downloading it:
+/// `(tag, jar SHA-256)` when one exists, `Ok(None)` otherwise.
+pub(super) async fn check_client_update(
+    https: &Https,
+    game: &str,
+) -> Result<Option<(String, String)>, Error> {
+    mods::check_update(https, game).await
+}
+
 impl Fabric {
     pub(super) fn validate(&self, game: &str) -> Result<(), Error> {
         loader::validate_profile(
@@ -241,6 +250,16 @@ impl Fabric {
     pub(super) fn mods(&self, version_dir: &Path) -> Vec<PathBuf> {
         let root = version_dir.join("fabric/mods");
         self.mods.iter().map(|item| item.file.path(&root)).collect()
+    }
+
+    /// Lowercase hex SHA-256 of the recorded Averion Client jar, when this
+    /// installation carries one. The startup update check compares it with
+    /// the newest published release digest.
+    pub(super) fn client_digest(&self) -> Option<&str> {
+        self.mods
+            .iter()
+            .find(|item| item.id == "averion_client")
+            .map(|item| item.file.digest.hex())
     }
 
     pub(super) fn verify(&self, version_dir: &Path, cancel: &Cancellation) -> Result<(), Error> {
@@ -304,6 +323,12 @@ impl Fabric {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn client_digest_reports_the_recorded_client_jar() {
+        let fabric = Fabric::fixture();
+        assert_eq!(fabric.client_digest().map(str::len), Some(64));
+    }
 
     #[test]
     #[ignore = "downloads verified Fabric Loader and managed mods for representative game releases"]

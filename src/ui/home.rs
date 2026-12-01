@@ -142,6 +142,13 @@ fn launch_button_label(state: &State, version: &str) -> (&'static str, iced::Col
         }
     } else if launch.version == Some(version) && launch.repair {
         ("REPAIR", DANGER)
+    } else if state.installed.contains(version)
+        && state
+            .client_update
+            .as_ref()
+            .is_some_and(|update| update.version == version)
+    {
+        ("UPDATE", WARNING)
     } else if state.installed.contains(version) {
         ("PLAY", SUCCESS)
     } else {
@@ -153,6 +160,10 @@ fn launch_control(state: &State) -> View {
     let width = if state.compact { 210 } else { 246 };
     let version = VERSIONS[state.selected].id;
     let installed = state.installed.contains(version);
+    let update = state
+        .client_update
+        .as_ref()
+        .filter(|update| update.version == version);
     let launch = &state.launch;
     let (label, accent) = launch_button_label(state, version);
     let label = text(label).size(20).font(MINECRAFT_FONT);
@@ -180,6 +191,8 @@ fn launch_control(state: &State) -> View {
                 }
             } else if state.loading_local {
                 "Reading local installations…".into()
+            } else if let Some(update) = update {
+                format!("New Averion Client {} is available.", update.tag)
             } else if installed && state.accounts.active().is_none() {
                 "Choose or add an account under Profile to play.".into()
             } else if installed {
@@ -354,6 +367,11 @@ mod tests {
         state.installation = Installation::Idle;
         state.installed.insert(version);
         assert_eq!(launch_button_label(&state, version), ("PLAY", SUCCESS));
+        state.client_update = Some(crate::mojang::ClientUpdate {
+            version,
+            tag: "0.2.0".into(),
+        });
+        assert_eq!(launch_button_label(&state, version), ("UPDATE", WARNING));
 
         state.launch.start(version);
         assert_eq!(launch_button_label(&state, version), ("STARTING", WARNING));

@@ -15,6 +15,7 @@
 | Primary blue | #2678F5 | Action fill, indicator, links, focus |
 | Text / secondary / muted | #F1F4F9 / #9AA8BC / #738198 | Titles, body copy, metadata respectively |
 | Success / warning / error | #82DEA9 / #F2C475 / #FF9B9B | Status symbol and short text on dark surface |
+| Window close hover / press | #D83B3B / #B02E30 | Title-bar close button fill while hovered or pressed; the only saturated non-blue fill |
 
 **Contrast check.** Calculated from linearized sRGB relative luminance, using (lighter + 0.05) / (darker + 0.05). On the lightest neutral surface #243447, primary, secondary and muted text measure **11.65, 7.88 and 6.10** to 1. Success, warning and error measure **7.83, 7.80 and 6.28**. Dark label against default, hover and pressed blue measures **6.47, 8.18 and 4.99**. Disabled label on disabled fill is **6.42**. Cyan on selected fill is **8.07**. Strong boundary on elevated is **4.07**. Divider is decorative. A cyan ring needs a dark spacer around a bright blue button. For navigation tint, cap the brightest possible composite or use an opaque underlay and measure the actual result. Recheck native renders at smallest text size and worst crop. These calculations cover solid pairs only. [WCAG contrast rationale](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html)
 

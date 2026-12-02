@@ -176,10 +176,6 @@ pub enum Glyph {
     Java,
     Tag,
     Chevron,
-    Minimize,
-    Maximize,
-    Restore,
-    Close,
 }
 
 const CLEAR: [u8; 4] = [0, 0, 0, 0];
@@ -216,28 +212,12 @@ pub fn glyph(kind: Glyph, size: u32) -> Image {
     static JAVA: OnceLock<Handle> = OnceLock::new();
     static TAG: OnceLock<Handle> = OnceLock::new();
     static CHEVRON_GLYPH: OnceLock<Handle> = OnceLock::new();
-    static WINDOW: OnceLock<Vec<Handle>> = OnceLock::new();
     let handle = match kind {
         Glyph::Grass => GRASS.get_or_init(|| pixel_icon(GRASS_BLOCK, grass_ink)),
         Glyph::Java => JAVA.get_or_init(|| pixel_icon(JAVA_CUP, flat_ink([0x9a, 0xa8, 0xbc, 255]))),
         Glyph::Tag => TAG.get_or_init(|| pixel_icon(FABRIC_TAG, flat_ink([0xff, 0xff, 0xff, 255]))),
         Glyph::Chevron => {
             CHEVRON_GLYPH.get_or_init(|| pixel_icon(CHEVRON, flat_ink([0xff, 0xff, 0xff, 255])))
-        }
-        Glyph::Minimize | Glyph::Maximize | Glyph::Restore | Glyph::Close => {
-            let window = WINDOW.get_or_init(|| {
-                [MINIMIZE, MAXIMIZE, RESTORE, CLOSE]
-                    .iter()
-                    .map(|rows| pixel_icon(rows, flat_ink([0xf1, 0xf4, 0xf9, 255])))
-                    .collect()
-            });
-            let index = match kind {
-                Glyph::Minimize => 0,
-                Glyph::Maximize => 1,
-                Glyph::Restore => 2,
-                _ => 3,
-            };
-            &window[index]
         }
     };
     Image::new(handle.clone())
@@ -324,83 +304,6 @@ const CHEVRON: &[&str; 16] = &[
     "................",
 ];
 
-const MINIMIZE: &[&str; 16] = &[
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "...##########...",
-    "...##########...",
-    "................",
-    "................",
-    "................",
-];
-
-const MAXIMIZE: &[&str; 16] = &[
-    "................",
-    "..############..",
-    "..#..........#..",
-    "..#..........#..",
-    "..#..........#..",
-    "..#..........#..",
-    "..#..........#..",
-    "..#..........#..",
-    "..#..........#..",
-    "..#..........#..",
-    "..#..........#..",
-    "..#..........#..",
-    "..############..",
-    "................",
-    "................",
-    "................",
-];
-
-/// Two overlapping window outlines: the standard "restore" glyph.
-const RESTORE: &[&str; 16] = &[
-    "................",
-    ".....##########.",
-    ".....#........#.",
-    ".....#........#.",
-    ".....#........#.",
-    ".##########...#.",
-    ".#........#...#.",
-    ".#........#...#.",
-    ".#........#...#.",
-    ".#........#...#.",
-    ".#........#####.",
-    ".#........#.....",
-    ".#........#.....",
-    ".#........#.....",
-    ".##########.....",
-    "................",
-];
-
-const CLOSE: &[&str; 16] = &[
-    "................",
-    "................",
-    "................",
-    "...##......##...",
-    "....##....##....",
-    ".....##..##.....",
-    "......####......",
-    ".......##.......",
-    "......####......",
-    ".....##..##.....",
-    "....##....##....",
-    "...##......##...",
-    "..##........##..",
-    "................",
-    "................",
-    "................",
-];
-
 /// Real vector button icons bundled under `assets/icons`, one shape per launch
 /// state plus the card header arrow, so buttons never fall back to text symbols.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -414,6 +317,10 @@ pub enum SvgIcon {
     Repair,
     Update,
     ChevronRight,
+    WindowMinimize,
+    WindowMaximize,
+    WindowRestore,
+    WindowClose,
 }
 
 fn svg_source(kind: SvgIcon) -> &'static [u8] {
@@ -427,6 +334,10 @@ fn svg_source(kind: SvgIcon) -> &'static [u8] {
         SvgIcon::Repair => include_bytes!("../../assets/icons/repair.svg"),
         SvgIcon::Update => include_bytes!("../../assets/icons/update.svg"),
         SvgIcon::ChevronRight => include_bytes!("../../assets/icons/chevron-right.svg"),
+        SvgIcon::WindowMinimize => include_bytes!("../../assets/icons/window-minimize.svg"),
+        SvgIcon::WindowMaximize => include_bytes!("../../assets/icons/window-maximize.svg"),
+        SvgIcon::WindowRestore => include_bytes!("../../assets/icons/window-restore.svg"),
+        SvgIcon::WindowClose => include_bytes!("../../assets/icons/window-close.svg"),
     }
 }
 
@@ -442,6 +353,10 @@ fn svg_handle(kind: SvgIcon) -> &'static svg::Handle {
     static REPAIR: OnceLock<svg::Handle> = OnceLock::new();
     static UPDATE: OnceLock<svg::Handle> = OnceLock::new();
     static CHEVRON_RIGHT: OnceLock<svg::Handle> = OnceLock::new();
+    static WINDOW_MINIMIZE: OnceLock<svg::Handle> = OnceLock::new();
+    static WINDOW_MAXIMIZE: OnceLock<svg::Handle> = OnceLock::new();
+    static WINDOW_RESTORE: OnceLock<svg::Handle> = OnceLock::new();
+    static WINDOW_CLOSE: OnceLock<svg::Handle> = OnceLock::new();
     let cached = match kind {
         SvgIcon::Play => &PLAY,
         SvgIcon::Download => &DOWNLOAD,
@@ -452,6 +367,10 @@ fn svg_handle(kind: SvgIcon) -> &'static svg::Handle {
         SvgIcon::Repair => &REPAIR,
         SvgIcon::Update => &UPDATE,
         SvgIcon::ChevronRight => &CHEVRON_RIGHT,
+        SvgIcon::WindowMinimize => &WINDOW_MINIMIZE,
+        SvgIcon::WindowMaximize => &WINDOW_MAXIMIZE,
+        SvgIcon::WindowRestore => &WINDOW_RESTORE,
+        SvgIcon::WindowClose => &WINDOW_CLOSE,
     };
     cached.get_or_init(|| svg::Handle::from_memory(svg_source(kind)))
 }
@@ -548,6 +467,10 @@ mod tests {
             SvgIcon::Repair,
             SvgIcon::Update,
             SvgIcon::ChevronRight,
+            SvgIcon::WindowMinimize,
+            SvgIcon::WindowMaximize,
+            SvgIcon::WindowRestore,
+            SvgIcon::WindowClose,
         ] {
             let source = std::str::from_utf8(svg_source(kind)).expect("icon source is UTF-8");
             let tree = resvg::usvg::Tree::from_str(source, &resvg::usvg::Options::default())

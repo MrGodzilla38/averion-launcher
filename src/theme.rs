@@ -20,10 +20,17 @@ pub const MUTED: Color = color!(0x738198);
 pub const SUCCESS: Color = color!(0x82dea9);
 pub const WARNING: Color = color!(0xf2c475);
 pub const DANGER: Color = color!(0xff9b9b);
+/// Title-bar close fill on hover and press. Solid and deeper than the pastel
+/// `DANGER`, which stays reserved for status text on dark surfaces.
+pub const CLOSE_HOVER: Color = color!(0xd83b3b);
+pub const CLOSE_PRESSED: Color = color!(0xb02e30);
 pub const INSET: u32 = 16;
 pub const RADIUS: f32 = 8.0;
 pub const SIDEBAR_WIDTH: u32 = 212;
 pub const HEADER_HEIGHT: u32 = 80;
+/// Square window-control button and the vector glyph inside it.
+pub const WINDOW_BUTTON: u32 = 40;
+pub const WINDOW_GLYPH: u32 = 18;
 
 pub fn dark() -> Theme {
     Theme::custom(
@@ -118,25 +125,23 @@ pub fn nav(selected: bool, focused: bool, status: button::Status) -> button::Sty
     }
 }
 
-/// Header window controls: quiet glyphs that light up on hover, red on close.
+/// Header window controls: transparent at rest, a rounded surface on hover and
+/// press, and a solid red fill while the close action is held.
 pub fn window_button_style(close: bool, focused: bool, status: button::Status) -> button::Style {
     let fill = match status {
-        button::Status::Hovered if close => DANGER,
+        button::Status::Hovered if close => CLOSE_HOVER,
+        button::Status::Pressed if close => CLOSE_PRESSED,
         button::Status::Hovered => HOVER,
         button::Status::Pressed => SELECTED,
         _ => Color::TRANSPARENT,
     };
     button::Style {
         background: Some(fill.into()),
-        text_color: if status == button::Status::Hovered && close {
-            Color::WHITE
-        } else {
-            SUB
-        },
+        text_color: TEXT,
         border: Border {
             color: if focused { CYAN } else { Color::TRANSPARENT },
             width: if focused { 2. } else { 0. },
-            radius: 6.0.into(),
+            radius: RADIUS.into(),
         },
         ..Default::default()
     }

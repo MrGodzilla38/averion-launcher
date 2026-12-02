@@ -143,11 +143,21 @@ fn sidebar(state: &State) -> View {
         .into()
 }
 
-fn window_button(state: &State, id: Control, glyph: art::Glyph, close: bool) -> View {
+/// Title-bar control: a square hit target with a small vector glyph, so the
+/// cluster reads as window chrome rather than page content.
+///
+/// iced places a button's content at the padding offset instead of centring it,
+/// so the glyph is centred by a filling container.
+fn window_button(state: &State, id: Control, icon: art::SvgIcon, close: bool) -> View {
     let focused = state.focus == id;
-    button(art::glyph(glyph, 12))
-        .width(32)
-        .height(28)
+    let glyph = container(art::svg_icon(icon, WINDOW_GLYPH, TEXT))
+        .width(Fill)
+        .height(Fill)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center);
+    button(glyph)
+        .width(WINDOW_BUTTON)
+        .height(WINDOW_BUTTON)
         .padding(0)
         .on_press(Message::Press(id))
         .style(move |_, status| window_button_style(close, focused, status))
@@ -156,26 +166,31 @@ fn window_button(state: &State, id: Control, glyph: art::Glyph, close: bool) -> 
 
 fn header(state: &State) -> View {
     let controls = row![
-        window_button(state, Control::WindowMinimize, art::Glyph::Minimize, false),
+        window_button(
+            state,
+            Control::WindowMinimize,
+            art::SvgIcon::WindowMinimize,
+            false
+        ),
         window_button(
             state,
             Control::WindowMaximize,
             if state.maximized {
-                art::Glyph::Restore
+                art::SvgIcon::WindowRestore
             } else {
-                art::Glyph::Maximize
+                art::SvgIcon::WindowMaximize
             },
             false
         ),
-        window_button(state, Control::WindowClose, art::Glyph::Close, true),
+        window_button(state, Control::WindowClose, art::SvgIcon::WindowClose, true),
     ]
-    .spacing(2)
+    .spacing(4)
     .align_y(Alignment::Center);
     let content = row![Space::new().width(Fill), controls]
         .spacing(8)
         .align_y(Alignment::Center)
         .height(Fill)
-        .padding(iced::Padding::new(0.).right(14).left(18));
+        .padding(iced::Padding::new(0.).right(12).left(18));
     let shade = iced::gradient::Linear::new(iced::Degrees(0.))
         .add_stop(0., BASE.scale_alpha(0.42))
         .add_stop(0.5, BASE.scale_alpha(0.20))

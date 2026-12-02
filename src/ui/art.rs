@@ -2,7 +2,7 @@ pub(crate) mod skin;
 
 use iced::{
     ContentFit,
-    widget::{Image, image::Handle},
+    widget::{Image, image::Handle, svg},
 };
 use std::sync::OnceLock;
 
@@ -401,6 +401,71 @@ const CLOSE: &[&str; 16] = &[
     "................",
 ];
 
+/// Real vector button icons bundled under `assets/icons`, one shape per launch
+/// state plus the card header arrow, so buttons never fall back to text symbols.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SvgIcon {
+    Play,
+    Download,
+    Loading,
+    Installing,
+    Starting,
+    Running,
+    Repair,
+    Update,
+    ChevronRight,
+}
+
+fn svg_source(kind: SvgIcon) -> &'static [u8] {
+    match kind {
+        SvgIcon::Play => include_bytes!("../../assets/icons/play.svg"),
+        SvgIcon::Download => include_bytes!("../../assets/icons/download.svg"),
+        SvgIcon::Loading => include_bytes!("../../assets/icons/loading.svg"),
+        SvgIcon::Installing => include_bytes!("../../assets/icons/installing.svg"),
+        SvgIcon::Starting => include_bytes!("../../assets/icons/starting.svg"),
+        SvgIcon::Running => include_bytes!("../../assets/icons/running.svg"),
+        SvgIcon::Repair => include_bytes!("../../assets/icons/repair.svg"),
+        SvgIcon::Update => include_bytes!("../../assets/icons/update.svg"),
+        SvgIcon::ChevronRight => include_bytes!("../../assets/icons/chevron-right.svg"),
+    }
+}
+
+/// One parsed handle per icon: the renderer keys its SVG cache on the handle
+/// id, so reusing the handle keeps parsing out of the frame path.
+fn svg_handle(kind: SvgIcon) -> &'static svg::Handle {
+    static PLAY: OnceLock<svg::Handle> = OnceLock::new();
+    static DOWNLOAD: OnceLock<svg::Handle> = OnceLock::new();
+    static LOADING: OnceLock<svg::Handle> = OnceLock::new();
+    static INSTALLING: OnceLock<svg::Handle> = OnceLock::new();
+    static STARTING: OnceLock<svg::Handle> = OnceLock::new();
+    static RUNNING: OnceLock<svg::Handle> = OnceLock::new();
+    static REPAIR: OnceLock<svg::Handle> = OnceLock::new();
+    static UPDATE: OnceLock<svg::Handle> = OnceLock::new();
+    static CHEVRON_RIGHT: OnceLock<svg::Handle> = OnceLock::new();
+    let cached = match kind {
+        SvgIcon::Play => &PLAY,
+        SvgIcon::Download => &DOWNLOAD,
+        SvgIcon::Loading => &LOADING,
+        SvgIcon::Installing => &INSTALLING,
+        SvgIcon::Starting => &STARTING,
+        SvgIcon::Running => &RUNNING,
+        SvgIcon::Repair => &REPAIR,
+        SvgIcon::Update => &UPDATE,
+        SvgIcon::ChevronRight => &CHEVRON_RIGHT,
+    };
+    cached.get_or_init(|| svg::Handle::from_memory(svg_source(kind)))
+}
+
+/// A bundled vector icon tinted to `color`, so one asset follows the ink of
+/// whichever button it sits in instead of shipping a file per colour.
+pub fn svg_icon(kind: SvgIcon, size: u32, color: iced::Color) -> svg::Svg<'static> {
+    svg(svg_handle(kind).clone())
+        .width(size)
+        .height(size)
+        .content_fit(ContentFit::Contain)
+        .style(move |_, _| svg::Style { color: Some(color) })
+}
+
 const PORTRAIT_WIDTH: u32 = 320;
 const PORTRAIT_HEIGHT: u32 = 400;
 
@@ -469,7 +534,37 @@ fn portrait_handle(portrait: &tiny_skia::Pixmap) -> Handle {
 
 #[cfg(test)]
 mod tests {
-    use super::halve;
+    use super::{SvgIcon, halve, svg_source};
+
+    #[test]
+    fn bundled_svg_icons_parse_and_render_visible_pixels() {
+        for kind in [
+            SvgIcon::Play,
+            SvgIcon::Download,
+            SvgIcon::Loading,
+            SvgIcon::Installing,
+            SvgIcon::Starting,
+            SvgIcon::Running,
+            SvgIcon::Repair,
+            SvgIcon::Update,
+            SvgIcon::ChevronRight,
+        ] {
+            let source = std::str::from_utf8(svg_source(kind)).expect("icon source is UTF-8");
+            let tree = resvg::usvg::Tree::from_str(source, &resvg::usvg::Options::default())
+                .unwrap_or_else(|error| panic!("{kind:?} parses as SVG: {error}"));
+            let scale = 24. / tree.size().width();
+            let mut pixmap = tiny_skia::Pixmap::new(24, 24).expect("24x24 pixmap");
+            resvg::render(
+                &tree,
+                tiny_skia::Transform::from_scale(scale, scale),
+                &mut pixmap.as_mut(),
+            );
+            assert!(
+                pixmap.pixels().iter().any(|pixel| pixel.alpha() > 0),
+                "{kind:?} must render visible pixels"
+            );
+        }
+    }
 
     #[test]
     fn halve_averages_colour_and_alpha() {

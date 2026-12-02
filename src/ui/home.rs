@@ -115,14 +115,19 @@ fn launch(state: &State, tall: bool) -> View {
     let height = if tall { 76 } else { 56 };
     let icon_size = if tall { 22 } else { 18 };
     let focused = state.focus == Control::StartDownload;
+    let enabled = state.home_action_enabled();
     let main = button(
         container(
             row![
-                container(text(launch_button_icon(label)).size(icon_size))
-                    .width(if tall { 28 } else { 24 })
-                    .height(Fill)
-                    .align_x(Alignment::Center)
-                    .align_y(Alignment::Center),
+                container(art::svg_icon(
+                    launch_button_icon(label),
+                    icon_size,
+                    launch_icon_color(accent, enabled),
+                ))
+                .width(if tall { 28 } else { 24 })
+                .height(Fill)
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center),
                 text(label).size(icon_size).font(MINECRAFT_FONT)
             ]
             .spacing(14)
@@ -132,11 +137,7 @@ fn launch(state: &State, tall: bool) -> View {
     )
     .width(main_width)
     .height(height)
-    .on_press_maybe(
-        state
-            .home_action_enabled()
-            .then_some(Message::Press(Control::StartDownload)),
-    )
+    .on_press_maybe(enabled.then_some(Message::Press(Control::StartDownload)))
     .style(move |_, status| {
         let mut style = launch_button_style(accent, focused, status);
         style.border.radius = iced::border::Radius::default().left(RADIUS);
@@ -301,7 +302,12 @@ fn card_header(state: &State, title: &'static str, destination: Page) -> View {
         action(
             state,
             Control::Nav(destination),
-            text("View All  →").size(14).color(BLUE),
+            row![
+                text("View All").size(14).color(BLUE),
+                art::svg_icon(art::SvgIcon::ChevronRight, 14, BLUE)
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
             false
         )
         .padding([4, 9])
@@ -475,17 +481,30 @@ fn launch_button_label(state: &State, version: &str) -> (&'static str, iced::Col
     }
 }
 
-fn launch_button_icon(label: &str) -> &'static str {
+fn launch_button_icon(label: &str) -> art::SvgIcon {
     match label {
-        "PLAY" => "▶",
-        "DOWNLOAD" => "⬇",
-        "LOADING" => "◌",
-        "INSTALLING" => "↓",
-        "STARTING" => "◷",
-        "RUNNING" => "●",
-        "REPAIR" => "⚙",
-        "UPDATE" => "↑",
-        _ => "•",
+        "PLAY" => art::SvgIcon::Play,
+        "DOWNLOAD" => art::SvgIcon::Download,
+        "LOADING" => art::SvgIcon::Loading,
+        "INSTALLING" => art::SvgIcon::Installing,
+        "STARTING" => art::SvgIcon::Starting,
+        "RUNNING" => art::SvgIcon::Running,
+        "REPAIR" => art::SvgIcon::Repair,
+        "UPDATE" => art::SvgIcon::Update,
+        other => unreachable!("unknown launch button label {other}"),
+    }
+}
+
+/// Inks the launch icon like the button label: the state accent while the
+/// control is disabled, dark ink on the blue action and light ink otherwise —
+/// mirroring `launch_button_style`, which the label inherits from.
+fn launch_icon_color(accent: iced::Color, enabled: bool) -> iced::Color {
+    if !enabled {
+        accent
+    } else if accent == BLUE {
+        TEXT
+    } else {
+        PANEL
     }
 }
 
@@ -708,7 +727,28 @@ mod tests {
         let icons: std::collections::HashSet<_> =
             labels.map(launch_button_icon).into_iter().collect();
         assert_eq!(icons.len(), labels.len());
-        assert_eq!(launch_button_icon("PLAY"), "▶");
+        assert_eq!(launch_button_icon("PLAY"), art::SvgIcon::Play);
+    }
+
+    #[test]
+    fn launch_icon_color_mirrors_the_button_ink() {
+        // The icon must match the label colour in every button status, so it
+        // is checked against the ink `launch_button_style` hands to children.
+        let statuses = [
+            (button::Status::Active, true),
+            (button::Status::Hovered, true),
+            (button::Status::Pressed, true),
+            (button::Status::Disabled, false),
+        ];
+        for accent in [BLUE, SUCCESS, WARNING, DANGER, MUTED] {
+            for (status, enabled) in statuses {
+                assert_eq!(
+                    launch_icon_color(accent, enabled),
+                    launch_button_style(accent, false, status).text_color,
+                    "{accent:?} with {status:?}"
+                );
+            }
+        }
     }
 
     #[test]

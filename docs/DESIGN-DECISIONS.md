@@ -14,7 +14,7 @@
 
 ## Implemented details
 
-The implementation assignment authorizes the seven destinations and sample data. Phase 03 uses three local release samples, a 1120 × 720 initial window, a 640 × 440 minimum, in-process reduced motion, a compact inline menu and original terrain/images under assets/. These are implementation choices within the approved direction. Official key art remains uncleared. A bundled fallback scene covers unknown version IDs. Iced's optional image-without-codecs feature supplies raw RGBA handles without adding a direct crate. Original icons avoid a third-party asset license obligation. [Current interaction record](UI-DESIGN.md)
+The implementation assignment authorizes the seven destinations and sample data. Phase 03 uses three local release samples, a 1120 × 720 initial window, a 640 × 440 minimum, in-process reduced motion, a compact inline menu and original terrain/images under assets/. These are implementation choices within the approved direction. Official key art remains uncleared. A bundled fallback scene covers unknown version IDs. Iced's optional image-without-codecs feature supplies raw RGBA handles without adding a direct crate. Original icons avoid a third-party asset license obligation for the pixel art and the navigation strip; the button SVGs are Feather Icons under the MIT license, credited in [assets/icons/README.md](../assets/icons/README.md). [Current interaction record](UI-DESIGN.md)
 
 ## Research recommendations
 
@@ -25,7 +25,7 @@ Use a slate scene with a sharp landscape card and a version number over the artw
 | Topic | Status and practical next decision |
 |---|---|
 | Asset rights | No verified grant for bundling official key art. Obtain asset-specific terms covering derivatives and downstream distribution, before replacing the delivered original terrain. Commissioned art would need its own rights record. |
-| Asset rendering | The authorized image feature is enabled without codecs. SVG, Canvas and advanced widgets remain disabled. Review compressed formats if the asset collection grows. |
+| Asset rendering | The authorized image feature is enabled without codecs, and the `svg` feature renders the bundled state icons in assets/icons at runtime with per-state tinting. Canvas and advanced widgets remain disabled. Review compressed formats if the asset collection grows. |
 | Minimum size and animation | Verify effective work area, large text, translation, reachable Launch and focus at the proposed minimum. The delivered fade uses temporary frame subscriptions. Cross-platform resource and reduced-motion validation remains open. |
 | Accessibility | Keyboard control requires explicit focus modeling for buttons. Screen-reader exposure and OS reduced-motion detection are separate platform questions. Include users of assistive technology in later validation. |
 | Content scope | Versions requires a trusted real catalog and separately approved snapshot support. Accounts, News and Social require approved data sources and policies. Mods stays future-facing under the Vanilla scope. |

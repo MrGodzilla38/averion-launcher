@@ -10,7 +10,9 @@ description = "A native Minecraft Java Edition launcher"
 base64 = "0.23"
 futures = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
-iced = { version = "=0.14.0", default-features = false, features = ["tiny-skia", "image-without-codecs", "tokio", "x11", "wayland"] }
+# `svg` renders the bundled vector button icons (assets/icons) at runtime and
+# tints them per state; it adds resvg/usvg to the tree on top of tiny-skia.
+iced = { version = "=0.14.0", default-features = false, features = ["tiny-skia", "image-without-codecs", "svg", "tokio", "x11", "wayland"] }
 keyring-core = "1"
 lzma-rust2 = { version = "0.25", default-features = false, features = ["std"] }
 # Offline account UUIDs are version-3 (MD5) UUIDs per Mojang's offline convention.
@@ -44,4 +46,7 @@ winresource = "0.1"
 
 [dev-dependencies]
 futures = { version = "0.3", default-features = false, features = ["executor"] }
+# Already in the dependency tree via iced's `svg` feature; the direct dev edge
+# lets tests parse and rasterize the bundled SVG icons to catch broken assets.
+resvg = "0.45"
 tokio = { version = "1", features = ["rt", "net", "time"] }

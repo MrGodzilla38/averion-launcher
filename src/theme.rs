@@ -31,6 +31,14 @@ pub const HEADER_HEIGHT: u32 = 80;
 /// Square window-control button and the vector glyph inside it.
 pub const WINDOW_BUTTON: u32 = 40;
 pub const WINDOW_GLYPH: u32 = 18;
+pub const NAV_INSET: u32 = 12;
+pub const NAV_RAIL: u32 = 3;
+pub const NAV_GAP: u32 = 12;
+pub const NAV_ICON: u32 = 20;
+pub const NAV_ITEM_HEIGHT: u32 = 44;
+pub const NAV_ITEM_DENSE: u32 = 36;
+pub const NAV_COLUMN: u32 = NAV_INSET + NAV_RAIL + NAV_GAP;
+pub const NAV_TAG_INDENT: u32 = NAV_RAIL + NAV_GAP;
 
 pub fn dark() -> Theme {
     Theme::custom(
@@ -105,17 +113,25 @@ pub fn control(selected: bool, focused: bool, status: button::Status) -> button:
     }
 }
 
-/// Sidebar destinations: quiet label at rest, tinted surface when selected.
+/// Sidebar destinations: a quiet pill at rest that lifts on hover, and a tinted
+/// surface with a bright label on the current page.
 pub fn nav(selected: bool, focused: bool, status: button::Status) -> button::Style {
+    let hovered = status == button::Status::Hovered;
     let fill = match status {
         button::Status::Hovered if !selected => HOVER,
-        button::Status::Pressed => HOVER,
+        button::Status::Pressed => {
+            if selected {
+                SELECTED
+            } else {
+                CARD
+            }
+        }
         _ if selected => SELECTED,
         _ => Color::TRANSPARENT,
     };
     button::Style {
         background: Some(fill.into()),
-        text_color: if selected { TEXT } else { SUB },
+        text_color: if selected || hovered { TEXT } else { SUB },
         border: Border {
             color: if focused { CYAN } else { Color::TRANSPARENT },
             width: if focused { 2. } else { 0. },
@@ -152,5 +168,56 @@ pub fn indicator(on: bool) -> container::Style {
     container::Style {
         background: on.then_some(Background::Color(BLUE)),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::widget::button;
+
+    #[test]
+    fn nav_marks_the_current_page_and_stays_quiet_elsewhere() {
+        let resting = nav(false, false, button::Status::Active);
+        assert_eq!(
+            resting.background,
+            Some(Background::Color(Color::TRANSPARENT))
+        );
+        assert_eq!(resting.text_color, SUB);
+
+        let current = nav(true, false, button::Status::Active);
+        assert_eq!(current.background, Some(Background::Color(SELECTED)));
+        assert_eq!(current.text_color, TEXT);
+    }
+
+    #[test]
+    fn nav_hover_and_press_are_distinct_and_brighten_the_label() {
+        let hovered = nav(false, false, button::Status::Hovered);
+        assert_eq!(hovered.background, Some(Background::Color(HOVER)));
+        assert_eq!(hovered.text_color, TEXT);
+
+        let pressed = nav(false, false, button::Status::Pressed);
+        assert_eq!(pressed.background, Some(Background::Color(CARD)));
+
+        let selected_pressed = nav(true, false, button::Status::Pressed);
+        assert_eq!(
+            selected_pressed.background,
+            Some(Background::Color(SELECTED))
+        );
+    }
+
+    #[test]
+    fn nav_keeps_the_keyboard_focus_ring_visible_in_every_state() {
+        for status in [
+            button::Status::Active,
+            button::Status::Hovered,
+            button::Status::Pressed,
+        ] {
+            for selected in [false, true] {
+                let style = nav(selected, true, status);
+                assert_eq!(style.border.color, CYAN);
+                assert_eq!(style.border.width, 2.);
+            }
+        }
     }
 }

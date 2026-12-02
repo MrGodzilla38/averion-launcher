@@ -8,10 +8,10 @@
 |---|---|---|
 | Window background | #0D1522 | Base behind artwork and page canvas |
 | Sidebar / header | #121D2C / #0E1725 | Fixed navigation rail and top bar |
-| Card / elevated surface | #182336 | Content panels and dashboard cards |
+| Card / elevated surface | #182336 | Content panels, dashboard cards and pressed nav pills |
 | Secondary card | #1B293D | Nested panels and list rows |
 | Border / divider | #26364B | Subtle one-pixel rules and card rims |
-| Selected navigation | #1D2D46 | Active sidebar row fill |
+| Selected navigation | #1D2D46 | Active sidebar pill fill |
 | Primary blue | #2678F5 | Action fill, indicator, links, focus |
 | Text / secondary / muted | #F1F4F9 / #9AA8BC / #738198 | Titles, body copy, metadata respectively |
 | Success / warning / error | #82DEA9 / #F2C475 / #FF9B9B | Status symbol and short text on dark surface |
@@ -43,7 +43,7 @@ Use one 24-unit outline icon family with approximately 2-unit strokes. Render na
 | Component | Geometry, state and behavior |
 |---|---|
 | Window chrome | Undecorated Iced window; header is a draggable 80 px strip, sidebar is a fixed 212 px rail. Header carries avatar, active account, chevron and the three window glyphs. |
-| Sidebar | 212 px rail: 80 px brand block, then nav rows of 60 px (40 px in compact mode) grouped by a separator. Selected row is `#1D2D46` with a 3 px blue rail on its left edge. Footer carries the logo and `Averion Launcher v0.1.0`. |
+| Sidebar | 212 px rail: 80 px brand block, then 44 px nav pills (36 px in compact mode) inset 12 px and grouped by a divider under a `MORE` tag. Selected pill is `#1D2D46` with a 3 px blue rail on its left edge; brand, nav icons and footer text share one 27 px column. Footer carries the logo and `Averion Launcher v0.1.0` inside a bordered `#182336` card. |
 | Hero | Full-bleed cover upscaled to the card plane, a bottom-up dark scrim, and a content column pinned to the bottom. Height is derived from the window so the whole dashboard fits: `clamp(window − header − lower, 260, 560)`. Tall mode (≥ 400 px) uses 80/23 px type; compact uses 46/18 px. |
 | Launch | Split control: a Minecraft-font `PLAY`/`DOWNLOAD`/`INSTALLING`/`RUNNING`/`LOADING`/`REPAIR` button plus a 52 px chevron that opens the version preview. Below it, a status line, a progress bar, `CANCEL`/`RETRY` and the F1 disclosure. |
 | Info bar | 100 px, three equal sections split by 1 px rules: Account, Java Runtime, Latest News. Icon, uppercase label, value and kind. |

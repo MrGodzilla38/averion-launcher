@@ -46,21 +46,29 @@ fn action(
         .style(move |_, status| control(selected, focused, status))
 }
 
+/// One sidebar destination, drawn as an inset pill so rows read as items
+/// rather than full-width bands. The leading rail reserves the icon column in
+/// every state, so glyphs never shift when a row becomes selected.
 fn nav_item(state: &State, page: Page, height: u32) -> View {
     let selected = state.page == page;
     let focused = state.focus == Control::Nav(page);
-    let indicator = container(Space::new())
-        .width(3)
-        .height(Fill)
-        .style(move |_| indicator(selected));
+    let rail = container(
+        container(Space::new())
+            .width(NAV_RAIL)
+            .height(Fill)
+            .style(move |_| indicator(selected)),
+    )
+    .height(Fill)
+    .padding(iced::Padding::new(0.).vertical(10.));
     let label = row![
-        art::icon(page as usize, 22, selected),
+        art::icon(page as usize, NAV_ICON, selected),
         text(page.label()).size(15)
     ]
-    .spacing(13)
+    .spacing(NAV_GAP)
     .align_y(Alignment::Center);
     button(
-        row![indicator, label]
+        row![rail, label]
+            .spacing(NAV_GAP)
             .height(Fill)
             .align_y(Alignment::Center),
     )
@@ -70,6 +78,24 @@ fn nav_item(state: &State, page: Page, height: u32) -> View {
     .on_press(Message::Press(Control::Nav(page)))
     .style(move |_, status| nav(selected, focused, status))
     .into()
+}
+
+/// Uppercase tag naming a nav group, aligned to the shared icon column.
+fn section_tag(label: &'static str) -> View {
+    container(text(label).size(11).color(MUTED).font(Font {
+        weight: iced::font::Weight::Medium,
+        ..Font::DEFAULT
+    }))
+    .width(Fill)
+    .padding(iced::Padding::new(0.).left(NAV_TAG_INDENT))
+    .into()
+}
+
+/// A one-pixel divider inset to the pill edges instead of spanning the rail.
+fn divider() -> View {
+    container(separator())
+        .padding(iced::Padding::new(0.).horizontal(NAV_INSET))
+        .into()
 }
 
 fn separator() -> View {
@@ -84,9 +110,9 @@ fn sidebar(state: &State) -> View {
     // Short windows drop the sidebar row height so the footer stays reachable.
     let dense = state.size.height < 680.;
     let (brand_height, row_height, footer_height, gap) = if dense {
-        (48, 40, 48, 6)
+        (48, NAV_ITEM_DENSE, 48, 6)
     } else {
-        (HEADER_HEIGHT, 60, 74, 10)
+        (HEADER_HEIGHT, NAV_ITEM_HEIGHT, 56, 10)
     };
     let brand = container(
         row![
@@ -96,7 +122,7 @@ fn sidebar(state: &State) -> View {
         .spacing(10)
         .align_y(Alignment::Center)
         .height(Fill)
-        .padding(iced::Padding::new(0.).left(36)),
+        .padding(iced::Padding::new(0.).left(NAV_COLUMN)),
     )
     .width(Fill)
     .height(brand_height);
@@ -104,38 +130,44 @@ fn sidebar(state: &State) -> View {
         .iter()
         .map(|page| nav_item(state, *page, row_height))
         .collect();
+    let primary = column(primary)
+        .spacing(6)
+        .padding(iced::Padding::new(0.).horizontal(NAV_INSET));
     let secondary: Vec<View> = Page::NAVIGATION[4..]
         .iter()
         .map(|page| nav_item(state, *page, row_height))
         .collect();
+    let secondary = column![section_tag("MORE"), column(secondary).spacing(6)]
+        .spacing(6)
+        .padding(iced::Padding::new(0.).horizontal(NAV_INSET));
     let footer = container(
-        row![
-            art::glyph(art::Glyph::Grass, if dense { 20 } else { 26 }),
-            column![
-                bold("Averion Launcher", 14),
-                text(format!("v{}", env!("CARGO_PKG_VERSION")))
-                    .size(12)
-                    .color(MUTED)
+        container(
+            row![
+                art::glyph(art::Glyph::Grass, if dense { 20 } else { 24 }),
+                column![
+                    bold("Averion Launcher", 14),
+                    text(format!("v{}", env!("CARGO_PKG_VERSION")))
+                        .size(12)
+                        .color(MUTED)
+                ]
+                .spacing(2)
             ]
-            .spacing(2)
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center)
-        .height(Fill)
-        .padding(iced::Padding::new(0.).left(20)),
+            .spacing(10)
+            .align_y(Alignment::Center)
+            .height(Fill)
+            .padding(iced::Padding::new(0.).left(NAV_TAG_INDENT)),
+        )
+        .width(Fill)
+        .height(footer_height)
+        .style(|_| surface(CARD, EDGE, RADIUS)),
     )
     .width(Fill)
-    .height(footer_height);
-    let layout = column![
-        brand,
-        column(primary).spacing(2),
-        separator(),
-        column(secondary).spacing(2)
-    ]
-    .push(Space::new().height(Fill))
-    .push(separator())
-    .push(footer)
-    .spacing(gap);
+    .padding(iced::Padding::new(0.).horizontal(NAV_INSET));
+    let layout = column![brand, primary, divider(), secondary]
+        .push(Space::new().height(Fill))
+        .push(divider())
+        .push(footer)
+        .spacing(gap);
     container(layout)
         .width(SIDEBAR_WIDTH)
         .height(Fill)

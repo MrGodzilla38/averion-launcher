@@ -9,6 +9,7 @@ mod http;
 mod launch;
 mod message;
 mod mojang;
+mod presence;
 mod theme;
 mod ui;
 

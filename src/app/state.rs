@@ -24,6 +24,7 @@ pub struct State {
     pub maximized: bool,
     pub version_family: Option<usize>,
     pub motion: bool,
+    pub discord_presence: bool,
     pub installation: Installation,
     pub installed: HashSet<&'static str>,
     /// Runtime resolved by the last successful install, keyed by its version.
@@ -58,6 +59,7 @@ impl Default for State {
             maximized: false,
             version_family: None,
             motion: true,
+            discord_presence: true,
             installation: Installation::default(),
             installed: HashSet::new(),
             java: None,
@@ -133,7 +135,7 @@ impl State {
                     order.push(Control::UpdateFabric);
                 }
             }
-            Page::Settings => order.push(Control::Motion),
+            Page::Settings => order.extend([Control::Motion, Control::Presence]),
             Page::Accounts if self.sign_in_cancellable => {
                 order.push(Control::CancelMicrosoftSignIn)
             }
@@ -246,6 +248,10 @@ impl State {
             Control::Motion => {
                 self.focus = control;
                 self.motion = !self.motion;
+            }
+            Control::Presence => {
+                self.focus = control;
+                self.discord_presence = !self.discord_presence;
             }
             Control::VersionPreview => self.navigate(Page::Versions),
             Control::WindowMinimize | Control::WindowMaximize | Control::WindowClose => {}

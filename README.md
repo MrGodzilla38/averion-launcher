@@ -31,6 +31,12 @@ The authentication implementation uses browser sign-in and checks Minecraft Java
 
 Developer builds with sign-in enabled require a Microsoft Entra registration that supports personal accounts, lists `http://localhost` under **Mobile and desktop applications**, and has Minecraft Java Game Service API approval. Supply the public **Application (client) ID** as a hyphenated UUID through `AVERION_MICROSOFT_CLIENT_ID` at build time or before starting Averion. A runtime value takes precedence over the build-time default. On Linux, the flow also requires `xdg-open` and an available, unlocked Secret Service provider. [Registration and authentication details](docs/ARCHITECTURE.md#microsoft-sign-in-registration-prerequisites)
 
+## Discord Rich Presence
+
+While Averion is open, Discord can show **Playing Averion Launcher**, switching to the Minecraft version, Fabric Loader and Averion Client while a game is running and back to the launcher afterwards. The toggle lives in **Settings** and applies to the current session only.
+
+Presence uses Discord's local socket only — no account linking, no backend service, no background process — and quietly does nothing when Discord is not running. Create an application in the Discord Developer Portal, name it **Averion Launcher** so the status reads “Playing Averion Launcher”, and supply its public **Application ID** through `AVERION_DISCORD_CLIENT_ID` at build time or before starting Averion. A runtime value takes precedence over the build-time default.
+
 ## Game files and logs
 
 Averion stores its data under `~/.averion/` on Linux and `%APPDATA%\.averion\` on Windows.

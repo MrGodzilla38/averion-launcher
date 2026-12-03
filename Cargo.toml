@@ -8,6 +8,9 @@ description = "A native Minecraft Java Edition launcher"
 
 [dependencies]
 base64 = "0.23"
+# Discord Rich Presence over Discord's local IPC socket (SET_ACTIVITY). No
+# OAuth or network service; a missing Discord client is a quiet no-op.
+discord-rich-presence = "1.1.0"
 futures = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
 # `svg` renders the bundled vector button icons (assets/icons) at runtime and

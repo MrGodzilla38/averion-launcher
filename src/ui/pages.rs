@@ -113,7 +113,7 @@ pub(super) fn view(state: &State) -> View {
         ),
         Page::Settings => (
             "Settings",
-            "Appearance and accessibility for this session.",
+            "Appearance, accessibility and Discord presence for this session.",
             column![
                 action(
                     state,
@@ -128,6 +128,21 @@ pub(super) fn view(state: &State) -> View {
                 )
                 .width(Fill),
                 text("Disables the navigation highlight animation until the launcher closes.")
+                    .size(15)
+                    .color(SUB),
+                action(
+                    state,
+                    Control::Presence,
+                    row![
+                        bold("Discord Rich Presence", 17),
+                        Space::new().width(Fill),
+                        text(if state.discord_presence { "On" } else { "Off" }).color(CYAN)
+                    ]
+                    .align_y(Alignment::Center),
+                    state.discord_presence
+                )
+                .width(Fill),
+                text("Shares your launcher and Minecraft activity on Discord while Averion runs.")
                     .size(15)
                     .color(SUB),
                 row![

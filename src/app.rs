@@ -13,7 +13,7 @@ use crate::{
     launch,
     message::{Control, Message, Page},
     mojang::Mojang,
-    ui,
+    presence, ui,
 };
 use iced::{
     Element, Subscription, Task,
@@ -41,6 +41,7 @@ pub struct Launcher {
     read_local_started: bool,
     sign_in_cancel: Option<futures::channel::oneshot::Sender<()>>,
     selection_directory: Option<GameDirectory>,
+    presence: presence::Presence,
 }
 
 enum AccountMutation {
@@ -98,6 +99,11 @@ impl Launcher {
             _ => false,
         };
         self.state.press(control);
+        // Both pointer presses and keyboard activation reach this path, so the
+        // Discord toggle applies here once the new state is known.
+        if control == Control::Presence {
+            self.presence.update(self.presence_scene());
+        }
         if selecting
             && self.state.version_family.is_none()
             && let Some(directory) = &self.selection_directory
@@ -459,6 +465,7 @@ impl Launcher {
                     }
                 }
                 self.state.launch.update(event);
+                self.presence.update(self.presence_scene());
                 if !self.state.launch.active() {
                     self.state.closing_after_game = false;
                 }
@@ -504,6 +511,7 @@ impl Launcher {
                 }
                 self.read_local_started = true;
                 self.state.loading_local = true;
+                self.presence.start(self.presence_scene());
                 let local = Task::perform(
                     async {
                         tokio::task::spawn_blocking(game::read_local)
@@ -767,6 +775,26 @@ impl Launcher {
     fn family(&self) -> &'static str {
         VERSIONS[self.state.selected].cover
     }
+
+    /// The activity Discord should show right now: `None` while the Settings
+    /// option is off, the game scene only once Minecraft is actually running.
+    fn presence_scene(&self) -> Option<presence::Scene> {
+        if !self.state.discord_presence {
+            return None;
+        }
+        Some(
+            match self
+                .state
+                .launch
+                .version
+                .filter(|_| self.state.launch.running)
+            {
+                Some(version) => presence::Scene::Game(version),
+                None => presence::Scene::Launcher,
+            },
+        )
+    }
+
     pub fn subscription(&self) -> Subscription<Message> {
         let keys = iced::keyboard::listen().filter_map(ui::input::shortcut);
         let resize = window::events().filter_map(|(id, event)| match event {
@@ -1001,6 +1029,42 @@ mod tests {
         let _ = launcher.update(Message::Press(Control::Version(0)));
         assert!(launcher.transition.is_none());
         assert_eq!(launcher.state.selected, 0);
+    }
+
+    #[test]
+    fn discord_presence_follows_the_toggle_and_the_game_lifecycle() {
+        let mut launcher = Launcher::default();
+        assert_eq!(launcher.presence_scene(), Some(presence::Scene::Launcher));
+
+        launcher.state.navigate(Page::Settings);
+        assert!(launcher.state.tabs().contains(&Control::Presence));
+        let _ = launcher.update(Message::Press(Control::Presence));
+        assert!(!launcher.state.discord_presence);
+        assert_eq!(launcher.presence_scene(), None);
+        let _ = launcher.update(Message::Press(Control::Presence));
+        assert!(launcher.state.discord_presence);
+        // Enter on the focused toggle follows the same path as a click.
+        let _ = launcher.update(Message::Activate);
+        assert!(!launcher.state.discord_presence);
+        let _ = launcher.update(Message::Activate);
+        assert!(launcher.state.discord_presence);
+
+        launcher.state.launch.start("1.20");
+        // File validation runs before the game exists, so the launcher scene
+        // stays until Minecraft actually starts.
+        assert_eq!(launcher.presence_scene(), Some(presence::Scene::Launcher));
+        let _ = launcher.update(Message::Launch(launch::Event::Started {
+            log: "logs/fixture".into(),
+            profile: None,
+        }));
+        assert_eq!(
+            launcher.presence_scene(),
+            Some(presence::Scene::Game("1.20"))
+        );
+        let _ = launcher.update(Message::Launch(launch::Event::Finished(Err(
+            launch::Error::Io("closed".into()),
+        ))));
+        assert_eq!(launcher.presence_scene(), Some(presence::Scene::Launcher));
     }
 
     #[test]

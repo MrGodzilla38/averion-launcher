@@ -15,7 +15,7 @@ futures = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
 # `svg` renders the bundled vector button icons (assets/icons) at runtime and
 # tints them per state; it adds resvg/usvg to the tree on top of tiny-skia.
-iced = { version = "=0.14.0", default-features = false, features = ["tiny-skia", "image-without-codecs", "svg", "tokio", "x11", "wayland"] }
+iced = { version = "=0.14.0", default-features = false, features = ["tiny-skia", "image-without-codecs", "svg", "tokio"] }
 keyring-core = "1"
 lzma-rust2 = { version = "0.25", default-features = false, features = ["std"] }
 # Offline account UUIDs are version-3 (MD5) UUIDs per Mojang's offline convention.
@@ -34,7 +34,10 @@ tokio = { version = "1", features = ["fs", "io-util", "net", "process", "time"] 
 zeroize = "1"
 zip = { version = "9.8.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
+# The X11 and Wayland window backends only exist on Linux; keeping them out of
+# the shared dependency definition stops the Windows build from enabling them.
 [target.'cfg(target_os = "linux")'.dependencies]
+iced = { version = "=0.14.0", default-features = false, features = ["x11", "wayland"] }
 zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -53,3 +56,16 @@ futures = { version = "0.3", default-features = false, features = ["executor"] }
 # lets tests parse and rasterize the bundled SVG icons to catch broken assets.
 resvg = "0.45"
 tokio = { version = "1", features = ["rt", "net", "time"] }
+
+# Debug builds must stay usable on Windows: the tiny-skia software renderer
+# runs on the CPU, and at opt-level 0 painting a maximized window blocks the
+# event loop long enough for Windows to report the launcher as "not
+# responding" (WER AppHang). Optimizing dependencies at level 2 keeps the
+# render hot path (iced, tiny-skia, reqwest) near release speed while this
+# crate's own code keeps opt-level 1 and line-table backtraces for debugging.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2

@@ -18,6 +18,18 @@ The 2 GB usability requirement, GPU usage and extended-session behavior await va
 
 In one unconstrained Linux Xvfb release run on 2026-11-17, the harness detected a mapped window after 524 ms and sampled 13,984 KiB RSS at that point. After F1, a button click and resizing to 820 × 520, the process reported 15,088 KiB RSS, 9,744 KiB PSS and 15,088 KiB peak RSS. Its CPU time counters did not advance during a subsequent 10-second idle sample. These figures cover the launcher process on a host with about 19.2 GiB of RAM. The timing includes harness polling and does not measure time to first rendered frame.
 
+### Windows debug responsiveness — 4 December 2026
+
+On Windows 11 (x86_64, 1920 × 1080, 100% scale), the default `dev` profile
+(opt-level 0) made the tiny-skia software renderer block the event loop while
+painting the maximized window: the debug executable burned about 34 CPU-seconds
+before the window answered, Windows recorded an AppHang ("Averion Launcher yanıt
+vermiyor") and the UI appeared frozen. The release executable answered
+immediately at 0.8 CPU-seconds. `Cargo.toml` now sets `opt-level = 1` for this
+crate, `opt-level = 2` for dependencies and `debug = "line-tables-only"`. The
+same debug measurement after the change: the window reported responding at
+264 ms with 1.25 CPU-seconds sampled and no further CPU growth while idle.
+
 ### Phase 01 functional checks — 2026-11-17
 
 On x86_64 Omarchy 4.5.0 with Rust/Cargo 1.100.0, `cargo fmt --check`, `cargo test` (one state-transition test), `cargo check`, `cargo build --release` and `cargo clippy --locked --all-targets -- -D warnings` passed.

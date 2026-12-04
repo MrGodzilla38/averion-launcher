@@ -63,6 +63,11 @@ From the repository root, start the launcher with:
 cargo run --locked
 ```
 
+The `dev` profile optimizes dependencies at level 2 so the CPU renderer stays
+responsive in debug builds; the first build after a dependency change is
+longer, later builds are not. Debug executables keep a console so panics stay
+visible during development.
+
 Build an optimized executable with:
 
 ```sh

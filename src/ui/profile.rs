@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::state::MICROSOFT_SIGN_IN_ENABLED;
+use crate::{account::microsoft::Error as MsError, app::state::MICROSOFT_SIGN_IN_ENABLED};
 use iced::widget::{column, text_input};
 
 pub(super) fn view(state: &State) -> View {
@@ -17,7 +17,7 @@ pub(super) fn view(state: &State) -> View {
             )
             .height(44),
         );
-    } else {
+    } else if !state.live_sign_in_open {
         let browser_sign_in = action(
             state,
             Control::MicrosoftSignIn,
@@ -34,10 +34,14 @@ pub(super) fn view(state: &State) -> View {
         .height(44);
 
         let buttons: View = if MICROSOFT_SIGN_IN_ENABLED {
-            if compact {
-                column![browser_sign_in, device_sign_in].spacing(8).into()
+            if state.microsoft_client_id.is_ok() {
+                if compact {
+                    column![browser_sign_in, device_sign_in].spacing(8).into()
+                } else {
+                    row![browser_sign_in, device_sign_in].spacing(8).into()
+                }
             } else {
-                row![browser_sign_in, device_sign_in].spacing(8).into()
+                browser_sign_in.into()
             }
         } else {
             browser_sign_in
@@ -56,15 +60,80 @@ pub(super) fn view(state: &State) -> View {
 
     if !MICROSOFT_SIGN_IN_ENABLED {
         microsoft = microsoft.push(text("Temporarily disabled").size(14).color(SUB));
-    } else if state.microsoft_client_id.is_err() && state.account_status.is_empty() {
+    } else if matches!(state.microsoft_client_id, Err(MsError::InvalidClientId))
+        && state.account_status.is_empty()
+    {
         microsoft = microsoft.push(
-            text("Microsoft sign-in needs an approved application ID. See README for setup.")
+            text("AVERION_MICROSOFT_CLIENT_ID is invalid. Clear it for default sign-in or supply a valid UUID.")
                 .size(14)
                 .color(SUB),
         );
     }
 
     let mut content = column![bold("Profile", 34), microsoft].spacing(16);
+    if state.live_sign_in_open && !state.sign_in_cancellable {
+        let mut live_input = text_input("Paste redirected URL or code", &state.live_redirect_input)
+            .id("live-redirect-input")
+            .padding(12)
+            .width(Length::Fill);
+        if ready {
+            live_input = live_input
+                .on_input(Message::LiveRedirectChanged)
+                .on_submit(Message::Press(Control::CompleteLiveSignIn));
+        }
+        let buttons: View = if compact {
+            column![
+                action(
+                    state,
+                    Control::CompleteLiveSignIn,
+                    text("Complete sign-in"),
+                    true,
+                )
+                .height(44),
+                action(
+                    state,
+                    Control::OpenLiveSignIn,
+                    text("Open login page"),
+                    false,
+                )
+                .height(44),
+                action(state, Control::CancelLiveSignIn, text("Cancel"), false).height(44),
+            ]
+            .spacing(8)
+            .into()
+        } else {
+            row![
+                action(
+                    state,
+                    Control::CompleteLiveSignIn,
+                    text("Complete sign-in"),
+                    true,
+                )
+                .height(44),
+                action(
+                    state,
+                    Control::OpenLiveSignIn,
+                    text("Open login page"),
+                    false,
+                )
+                .height(44),
+                action(state, Control::CancelLiveSignIn, text("Cancel"), false).height(44),
+            ]
+            .spacing(8)
+            .into()
+        };
+        content = content.push(section(
+            column![
+                bold("Microsoft sign-in", 16),
+                text("Sign in in your browser, then copy the final address bar URL (oauth20_desktop.srf?code=...) and paste it below:")
+                    .size(14)
+                    .color(SUB),
+                live_input,
+                buttons,
+            ]
+            .spacing(8),
+        ));
+    }
     if let Some(device) = &state.device_code {
         let actions: View = if compact {
             column![

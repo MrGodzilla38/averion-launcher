@@ -8,6 +8,10 @@ use zeroize::Zeroizing;
 pub(crate) const AUTHORIZE_URL: &str =
     "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize";
 pub(crate) const OAUTH_SCOPE: &str = "XboxLive.signin offline_access";
+pub(crate) const LIVE_AUTHORIZE_URL: &str = "https://login.live.com/oauth20_authorize.srf";
+pub(crate) const LIVE_REDIRECT_URI: &str = "https://login.live.com/oauth20_desktop.srf";
+pub(crate) const LIVE_CLIENT_ID: &str = "00000000402b5328";
+pub(crate) const LIVE_SCOPE: &str = "service::user.auth.xboxlive.com::MBI_SSL";
 const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 const RESPONSE_LIMIT: usize = 256 * 1024;
 const TOKEN_LIMIT: usize = 32 * 1024;
@@ -20,6 +24,7 @@ const VERIFICATION_HOSTS: &[&str] = &[
 #[derive(Clone)]
 pub(crate) struct Endpoints {
     pub oauth: String,
+    pub live_token: String,
     pub device_code: String,
     pub xbox: String,
     pub xsts: String,
@@ -32,6 +37,7 @@ impl Default for Endpoints {
     fn default() -> Self {
         Self {
             oauth: "https://login.microsoftonline.com/consumers/oauth2/v2.0/token".into(),
+            live_token: "https://login.live.com/oauth20_token.srf".into(),
             device_code: "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode"
                 .into(),
             xbox: "https://user.auth.xboxlive.com/user/authenticate".into(),
@@ -195,6 +201,26 @@ impl MicrosoftApi {
         request_json(
             self.client
                 .post(&self.endpoints.oauth)
+                .header(ACCEPT, "application/json")
+                .form(&form),
+            ApiStage::Microsoft,
+        )
+        .await
+    }
+
+    pub(crate) async fn exchange_live_token(
+        &self,
+        grant: &[(&str, &str)],
+    ) -> Result<OAuthTokens, ApiError> {
+        let mut form = vec![
+            ("client_id", LIVE_CLIENT_ID),
+            ("redirect_uri", LIVE_REDIRECT_URI),
+            ("scope", LIVE_SCOPE),
+        ];
+        form.extend_from_slice(grant);
+        request_json(
+            self.client
+                .post(&self.endpoints.live_token)
                 .header(ACCEPT, "application/json")
                 .form(&form),
             ApiStage::Microsoft,

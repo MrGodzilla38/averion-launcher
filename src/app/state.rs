@@ -41,6 +41,8 @@ pub struct State {
     pub account_busy: bool,
     pub sign_in_cancellable: bool,
     pub device_code: Option<crate::account::microsoft::DeviceCodeInfo>,
+    pub live_sign_in_open: bool,
+    pub live_redirect_input: String,
     pub microsoft_client_id: Result<String, crate::account::microsoft::Error>,
     details_visible: bool,
 }
@@ -76,6 +78,8 @@ impl Default for State {
             account_busy: false,
             sign_in_cancellable: false,
             device_code: None,
+            live_sign_in_open: false,
+            live_redirect_input: String::new(),
             microsoft_client_id: crate::account::microsoft::client_id(),
             details_visible: false,
         }
@@ -145,10 +149,29 @@ impl State {
                 }
                 order.push(Control::CancelMicrosoftSignIn);
             }
+            Page::Accounts if self.live_sign_in_open => {
+                order.extend([
+                    Control::OpenLiveSignIn,
+                    Control::LiveRedirectInput,
+                    Control::CompleteLiveSignIn,
+                    Control::CancelLiveSignIn,
+                ]);
+                if self.home_action_enabled() {
+                    for index in 0..self.accounts.entries.len() {
+                        if !self.accounts.is_active(index) {
+                            order.push(Control::SelectAccount(index));
+                        }
+                        order.push(Control::RemoveAccount(index));
+                    }
+                    order.extend([Control::OfflineName, Control::SaveOffline]);
+                }
+            }
             Page::Accounts => {
                 if MICROSOFT_SIGN_IN_ENABLED {
                     order.push(Control::MicrosoftSignIn);
-                    order.push(Control::MicrosoftDeviceSignIn);
+                    if self.microsoft_client_id.is_ok() {
+                        order.push(Control::MicrosoftDeviceSignIn);
+                    }
                 }
                 if self.home_action_enabled() {
                     for index in 0..self.accounts.entries.len() {
@@ -270,6 +293,10 @@ impl State {
             | Control::MicrosoftDeviceSignIn
             | Control::OpenDeviceVerification
             | Control::CopyDeviceCode
+            | Control::LiveRedirectInput
+            | Control::OpenLiveSignIn
+            | Control::CompleteLiveSignIn
+            | Control::CancelLiveSignIn
             | Control::CancelMicrosoftSignIn
             | Control::SelectAccount(_)
             | Control::RemoveAccount(_)

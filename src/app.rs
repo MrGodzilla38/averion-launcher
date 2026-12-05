@@ -285,6 +285,9 @@ impl Launcher {
                 | Control::MicrosoftDeviceSignIn
                 | Control::OpenDeviceVerification
                 | Control::CopyDeviceCode
+                | Control::OpenLiveSignIn
+                | Control::CompleteLiveSignIn
+                | Control::CancelLiveSignIn
                 | Control::CancelMicrosoftSignIn
                 | Control::SelectAccount(_)
                 | Control::RemoveAccount(_)),
@@ -325,10 +328,10 @@ impl Launcher {
             Message::Focus(backwards) => {
                 self.state.cycle(backwards);
                 if self.state.page == Page::Accounts {
-                    let target = if self.state.focus == Control::OfflineName {
-                        "offline-name"
-                    } else {
-                        "unfocused"
+                    let target = match self.state.focus {
+                        Control::OfflineName => "offline-name",
+                        Control::LiveRedirectInput => "live-redirect-input",
+                        _ => "unfocused",
                     };
                     let y = match self.state.focus {
                         Control::OfflineName | Control::SaveOffline => 1.,
@@ -351,6 +354,9 @@ impl Launcher {
                         | Control::MicrosoftDeviceSignIn
                         | Control::OpenDeviceVerification
                         | Control::CopyDeviceCode
+                        | Control::OpenLiveSignIn
+                        | Control::CompleteLiveSignIn
+                        | Control::CancelLiveSignIn
                         | Control::CancelMicrosoftSignIn
                         | Control::SelectAccount(_)
                         | Control::RemoveAccount(_)
@@ -361,9 +367,20 @@ impl Launcher {
             Message::Activate if self.state.focus == Control::OfflineName => {
                 return operation::focus("offline-name");
             }
+            Message::Activate if self.state.focus == Control::LiveRedirectInput => {
+                return operation::focus("live-redirect-input");
+            }
             Message::OfflineNameChanged(name) => {
                 self.state.focus = Control::OfflineName;
                 self.state.account_input = name;
+                if !self.state.account_busy {
+                    self.state.account_status.clear();
+                }
+                return Task::none();
+            }
+            Message::LiveRedirectChanged(value) => {
+                self.state.focus = Control::LiveRedirectInput;
+                self.state.live_redirect_input = value;
                 if !self.state.account_busy {
                     self.state.account_status.clear();
                 }
@@ -510,6 +527,14 @@ impl Launcher {
                 if self.state.page == Page::Accounts && self.state.sign_in_cancellable =>
             {
                 self.cancel_sign_in();
+                return Task::none();
+            }
+            Message::Escape
+                if self.state.page == Page::Accounts
+                    && self.state.live_sign_in_open
+                    && !self.state.account_busy =>
+            {
+                self.cancel_live_sign_in();
                 return Task::none();
             }
             Message::Escape => {
@@ -659,6 +684,21 @@ impl Launcher {
             self.cancel_sign_in();
             return Task::none();
         }
+        if control == Control::CancelLiveSignIn {
+            self.cancel_live_sign_in();
+            return Task::none();
+        }
+        if control == Control::OpenLiveSignIn {
+            if let Err(error) =
+                account::microsoft::open_url(&account::microsoft::live_authorize_url())
+            {
+                self.state.account_status = error.to_string();
+            }
+            return Task::none();
+        }
+        if control == Control::CompleteLiveSignIn {
+            return self.complete_live_sign_in();
+        }
         if control == Control::OpenDeviceVerification {
             if let Some(info) = &self.state.device_code
                 && let Err(error) = account::microsoft::open_url(&info.verification_uri)
@@ -739,7 +779,7 @@ impl Launcher {
     }
 
     fn sign_in(&mut self, device_code: bool) -> Task<Message> {
-        use crate::account::microsoft::SignInProgress;
+        use crate::account::microsoft::{Error as MsError, SignInProgress};
         use futures::SinkExt;
         if self.state.account_busy {
             return Task::none();
@@ -751,6 +791,7 @@ impl Launcher {
         };
         let client_id = match &self.state.microsoft_client_id {
             Ok(client_id) => client_id.clone(),
+            Err(MsError::MissingClientId) if !device_code => return self.start_live_sign_in(),
             Err(error) => {
                 self.state.account_status = error.to_string();
                 return Task::none();
@@ -767,6 +808,8 @@ impl Launcher {
         self.state.account_busy = true;
         self.state.sign_in_cancellable = true;
         self.state.device_code = None;
+        self.state.live_sign_in_open = false;
+        self.state.live_redirect_input.clear();
         self.state.focus = Control::CancelMicrosoftSignIn;
         self.state.account_status = "Opening Microsoft sign-in…".into();
         Task::run(
@@ -792,6 +835,92 @@ impl Launcher {
                         crate::account::microsoft::sign_in(&client_id, cancel, &mut on_progress)
                             .await
                     }
+                    .map_err(|error| error.to_string());
+                    let _ = events
+                        .send(Message::AccountsUpdated(result, "Microsoft account saved."))
+                        .await;
+                },
+            ),
+            std::convert::identity,
+        )
+    }
+
+    fn start_live_sign_in(&mut self) -> Task<Message> {
+        if !self.state.home_action_enabled() {
+            self.state.account_status =
+                "Wait for the current launcher activity to finish, then try Microsoft sign-in again."
+                    .into();
+            return Task::none();
+        }
+        self.state.live_sign_in_open = true;
+        self.state.live_redirect_input.clear();
+        self.state.focus = Control::LiveRedirectInput;
+        let url = crate::account::microsoft::live_authorize_url();
+        self.state.account_status = match crate::account::microsoft::open_url(&url) {
+            Ok(()) => {
+                "Sign in in your browser, then paste the redirected address bar URL or code below."
+                    .into()
+            }
+            Err(_) => {
+                "Could not open your browser automatically. Click 'Open login page', sign in, and paste the redirected URL or code below."
+                    .into()
+            }
+        };
+        operation::focus("live-redirect-input")
+    }
+
+    fn cancel_live_sign_in(&mut self) {
+        self.state.live_sign_in_open = false;
+        self.state.live_redirect_input.clear();
+        self.state.account_status = "Microsoft sign-in cancelled.".into();
+        self.state.focus = Control::MicrosoftSignIn;
+    }
+
+    fn complete_live_sign_in(&mut self) -> Task<Message> {
+        use crate::account::microsoft::{Error as MsError, SignInProgress};
+        use futures::SinkExt;
+        if self.state.account_busy || !self.state.home_action_enabled() {
+            return Task::none();
+        }
+        let input = std::mem::take(&mut self.state.live_redirect_input);
+        match crate::account::microsoft::extract_live_code(&input) {
+            Ok(_) => {}
+            Err(MsError::Cancelled) => {
+                self.state.live_sign_in_open = false;
+                self.state.account_status = MsError::Cancelled.to_string();
+                self.state.focus = Control::MicrosoftSignIn;
+                return Task::none();
+            }
+            Err(_) => {
+                self.state.live_redirect_input = input;
+                self.state.account_status =
+                    "Paste the redirected https://login.live.com/oauth20_desktop.srf?code=... URL or authorization code."
+                        .into();
+                self.state.focus = Control::LiveRedirectInput;
+                return operation::focus("live-redirect-input");
+            }
+        }
+        let (sender, cancel) = crate::download::cancellation();
+        self.sign_in_cancel = Some(sender);
+        self.state.account_busy = true;
+        self.state.sign_in_cancellable = true;
+        self.state.live_sign_in_open = false;
+        self.state.focus = Control::CancelMicrosoftSignIn;
+        self.state.account_status = "Confirming Microsoft sign-in…".into();
+        Task::run(
+            iced::stream::channel(
+                8,
+                move |mut events: futures::channel::mpsc::Sender<Message>| async move {
+                    let result = crate::account::microsoft::sign_in_with_live_code(
+                        &input,
+                        cancel,
+                        |event| {
+                            if let SignInProgress::Stage(stage) = event {
+                                let _ = events.try_send(Message::AccountProgress(stage));
+                            }
+                        },
+                    )
+                    .await
                     .map_err(|error| error.to_string());
                     let _ = events
                         .send(Message::AccountsUpdated(result, "Microsoft account saved."))
@@ -1010,22 +1139,59 @@ mod tests {
 
     #[test]
     fn microsoft_sign_in_explains_configuration_errors() {
-        for error in [SignInError::MissingClientId, SignInError::InvalidClientId] {
-            let mut launcher = Launcher::default();
-            launcher.state.navigate(Page::Accounts);
-            launcher.state.microsoft_client_id = Err(error);
+        let mut launcher = Launcher::default();
+        launcher.state.navigate(Page::Accounts);
+        launcher.state.microsoft_client_id = Err(SignInError::InvalidClientId);
 
-            assert_eq!(launcher.sign_in(false).units(), 0);
-            assert_eq!(launcher.state.account_status, error.to_string());
-            assert!(
-                launcher
-                    .state
-                    .account_status
-                    .contains("AVERION_MICROSOFT_CLIENT_ID")
-            );
-            assert!(launcher.state.account_status.contains("http://localhost"));
-            assert!(!launcher.state.account_busy);
-        }
+        assert_eq!(launcher.sign_in(false).units(), 0);
+        assert_eq!(
+            launcher.state.account_status,
+            SignInError::InvalidClientId.to_string()
+        );
+        assert!(
+            launcher
+                .state
+                .account_status
+                .contains("AVERION_MICROSOFT_CLIENT_ID")
+        );
+        assert!(launcher.state.account_status.contains("http://localhost"));
+        assert!(!launcher.state.account_busy);
+
+        launcher.state.microsoft_client_id = Err(SignInError::MissingClientId);
+        assert!(launcher.state.tabs().contains(&Control::MicrosoftSignIn));
+        assert!(
+            !launcher
+                .state
+                .tabs()
+                .contains(&Control::MicrosoftDeviceSignIn)
+        );
+    }
+
+    #[test]
+    fn live_sign_in_form_validates_and_starts_without_client_id() {
+        let mut launcher = Launcher::default();
+        launcher.state.navigate(Page::Accounts);
+        launcher.state.microsoft_client_id = Err(SignInError::MissingClientId);
+        launcher.state.live_sign_in_open = true;
+        assert!(launcher.state.tabs().contains(&Control::LiveRedirectInput));
+        assert!(launcher.state.tabs().contains(&Control::CompleteLiveSignIn));
+
+        let _ = launcher.update(Message::Press(Control::CompleteLiveSignIn));
+        assert!(!launcher.state.account_busy);
+        assert!(launcher.state.live_sign_in_open);
+
+        let _ = launcher.update(Message::LiveRedirectChanged(
+            "https://login.live.com/oauth20_desktop.srf?code=mock-live-code".into(),
+        ));
+        let task = launcher.update(Message::Press(Control::CompleteLiveSignIn));
+        assert_ne!(task.units(), 0);
+        assert!(launcher.state.account_busy);
+        assert!(launcher.state.sign_in_cancellable);
+        assert!(!launcher.state.live_sign_in_open);
+        assert!(launcher.state.live_redirect_input.is_empty());
+
+        let _ = launcher.update(Message::Press(Control::CancelMicrosoftSignIn));
+        assert!(!launcher.state.sign_in_cancellable);
     }
 
     #[test]

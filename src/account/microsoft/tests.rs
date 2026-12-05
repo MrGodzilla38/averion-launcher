@@ -149,6 +149,7 @@ async fn services(steps: Vec<Step>) -> (Services, tokio::task::JoinHandle<()>) {
             .unwrap(),
         Endpoints {
             oauth: format!("{base}/token"),
+            live_token: format!("{base}/live-token"),
             device_code: format!("{base}/devicecode"),
             xbox: format!("{base}/xbox"),
             xsts: format!("{base}/xsts"),
@@ -295,6 +296,78 @@ fn device_code_flow_polls_pending_and_completes_xbox_minecraft_verification() {
         assert_eq!(prompt.verification_uri, "https://microsoft.com/link");
         let verified = services.verify(&tokens.access_token, |_| {}).await.unwrap();
         assert_eq!(verified.account.name(), "ExamplePlayer");
+        server.await.unwrap();
+    });
+}
+
+#[test]
+fn live_code_extraction_handles_redirect_urls_queries_and_raw_codes() {
+    assert_eq!(
+        extract_live_code("https://login.live.com/oauth20_desktop.srf?code=M.C524_TEST&lc=1033")
+            .unwrap()
+            .as_str(),
+        "M.C524_TEST"
+    );
+    assert_eq!(
+        extract_live_code("?code=abc-123&state=ok")
+            .unwrap()
+            .as_str(),
+        "abc-123"
+    );
+    assert_eq!(
+        extract_live_code("  raw.live.code-1  ").unwrap().as_str(),
+        "raw.live.code-1"
+    );
+    assert_eq!(
+        extract_live_code("https://login.live.com/oauth20_desktop.srf?error=access_denied")
+            .unwrap_err(),
+        Error::Cancelled
+    );
+    assert_eq!(extract_live_code("   ").unwrap_err(), Error::Authorization);
+}
+
+#[test]
+fn live_flow_exchanges_code_and_refreshes_session_without_custom_client_id() {
+    run(async {
+        let mut steps = vec![Step::ok(
+            "POST /live-token",
+            &[
+                "client_id=00000000402b5328",
+                "redirect_uri=https%3A%2F%2Flogin.live.com%2Foauth20_desktop.srf",
+                "grant_type=authorization_code",
+                "code=live-code-1",
+            ],
+            OAUTH,
+        )];
+        steps.extend(game_steps());
+        steps.push(Step::ok(
+            "POST /live-token",
+            &[
+                "client_id=00000000402b5328",
+                "grant_type=refresh_token",
+                "refresh_token=mock-rotated-refresh",
+            ],
+            OAUTH,
+        ));
+        steps.extend(game_steps());
+        let (services, server) = services(steps).await;
+        let tokens = services
+            .exchange_live(&[
+                ("grant_type", "authorization_code"),
+                ("code", "live-code-1"),
+            ])
+            .await
+            .unwrap();
+        let refresh = tokens.refresh_token.unwrap();
+        let verified = services.verify(&tokens.access_token, |_| {}).await.unwrap();
+        let session = verified.session(LIVE_CLIENT_ID).unwrap();
+        assert_eq!(session.client_id, "00000000402b5328");
+
+        let (refreshed, rotated) = refresh_live_session(&services, UUID, refresh.0.as_str())
+            .await
+            .unwrap();
+        assert_eq!(refreshed.account.uuid, UUID);
+        assert_eq!(rotated.unwrap().0.as_str(), "mock-rotated-refresh");
         server.await.unwrap();
     });
 }

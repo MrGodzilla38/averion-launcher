@@ -6,20 +6,24 @@ use super::{
 };
 use crate::{
     api::microsoft::{
-        AUTHORIZE_URL, ApiError, ApiStage, DeviceCodePoll, MicrosoftApi, OAUTH_SCOPE, OAuthTokens,
-        Secret, UserClaim, XboxToken, valid_token,
+        AUTHORIZE_URL, ApiError, ApiStage, DeviceCodePoll, LIVE_AUTHORIZE_URL, LIVE_CLIENT_ID,
+        LIVE_REDIRECT_URI, LIVE_SCOPE, MicrosoftApi, OAUTH_SCOPE, OAuthTokens, Secret, UserClaim,
+        XboxToken, valid_token,
     },
     download::Cancellation,
     game_directory::GameDirectory,
 };
+use reqwest::Url;
 use std::{
     fmt, io,
     time::{Duration, Instant},
 };
+use zeroize::Zeroizing;
 
 pub(crate) use browser::open_url;
 
 const CLIENT_ID_ENV: &str = "AVERION_MICROSOFT_CLIENT_ID";
+const LIVE_REFRESH_PREFIX: &str = "live:";
 const EXPIRY_MARGIN: Duration = Duration::from_secs(30);
 const MIN_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_POLL_INTERVAL: Duration = Duration::from_secs(30);
@@ -225,6 +229,63 @@ impl fmt::Display for Error {
     }
 }
 
+pub(crate) fn live_authorize_url() -> String {
+    let mut url = Url::parse(LIVE_AUTHORIZE_URL).expect("valid live authorization URL");
+    url.query_pairs_mut().extend_pairs([
+        ("client_id", LIVE_CLIENT_ID),
+        ("response_type", "code"),
+        ("redirect_uri", LIVE_REDIRECT_URI),
+        ("scope", LIVE_SCOPE),
+        ("prompt", "select_account"),
+    ]);
+    url.into()
+}
+
+pub(crate) fn extract_live_code(input: &str) -> Result<Zeroizing<String>, Error> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err(Error::Authorization);
+    }
+    let parsed = if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        Url::parse(trimmed).ok()
+    } else if trimmed.starts_with('?') || trimmed.contains("code=") || trimmed.contains("error=") {
+        let query = trimmed.strip_prefix('?').unwrap_or(trimmed);
+        Url::parse(&format!("{LIVE_REDIRECT_URI}?{query}")).ok()
+    } else {
+        None
+    };
+    if let Some(url) = parsed {
+        let mut code = None;
+        let mut error = None;
+        for (key, value) in url.query_pairs() {
+            match key.as_ref() {
+                "code" if !value.is_empty() => {
+                    code = Some(Zeroizing::new(value.into_owned()));
+                }
+                "error" if !value.is_empty() => {
+                    error = Some(value.into_owned());
+                }
+                _ => {}
+            }
+        }
+        if let Some(err) = error {
+            return Err(if err == "access_denied" {
+                Error::Cancelled
+            } else {
+                Error::Authorization
+            });
+        }
+        return code
+            .filter(|value| valid_token(value))
+            .ok_or(Error::Authorization);
+    }
+    if valid_token(trimmed) {
+        Ok(Zeroizing::new(trimmed.to_owned()))
+    } else {
+        Err(Error::Authorization)
+    }
+}
+
 pub(crate) fn client_id() -> Result<String, Error> {
     let runtime = std::env::var_os(CLIENT_ID_ENV);
     resolve_client_id(
@@ -301,6 +362,17 @@ impl Services {
         grant: &[(&str, &str)],
     ) -> Result<OAuthTokens, Error> {
         let tokens = self.api.exchange_token(client_id, grant).await?;
+        expiration(
+            tokens.expires_in,
+            &tokens.token_type,
+            Stage::Microsoft,
+            Instant::now(),
+        )?;
+        Ok(tokens)
+    }
+
+    async fn exchange_live(&self, grant: &[(&str, &str)]) -> Result<OAuthTokens, Error> {
+        let tokens = self.api.exchange_live_token(grant).await?;
         expiration(
             tokens.expires_in,
             &tokens.token_type,
@@ -494,6 +566,40 @@ pub(crate) async fn sign_in_with_device_code(
     .await
 }
 
+pub(crate) async fn sign_in_with_live_code(
+    input: &str,
+    cancel: Cancellation,
+    mut progress: impl FnMut(SignInProgress),
+) -> Result<Accounts, Error> {
+    let code = extract_live_code(input)?;
+    let (account, refresh) = cancel
+        .wait(async {
+            progress(SignInProgress::Stage(Stage::Microsoft));
+            let services = Services::new()?;
+            let tokens = services
+                .exchange_live(&[
+                    ("grant_type", "authorization_code"),
+                    ("code", code.as_str()),
+                ])
+                .await?;
+            let (account, refresh) = complete_oauth_sign_in(&services, tokens, |stage| {
+                progress(SignInProgress::Stage(stage))
+            })
+            .await?;
+            let prefixed = Secret(Zeroizing::new(format!(
+                "{LIVE_REFRESH_PREFIX}{}",
+                refresh.0.as_str()
+            )));
+            Ok::<_, Error>((account, prefixed))
+        })
+        .await
+        .map_err(|_| Error::Cancelled)??;
+    persist_account(account, refresh, &cancel, |stage| {
+        progress(SignInProgress::Stage(stage))
+    })
+    .await
+}
+
 async fn complete_oauth_sign_in(
     services: &Services,
     tokens: OAuthTokens,
@@ -549,7 +655,6 @@ pub(crate) async fn launch_session(
     if let Some(session) = account.offline_session() {
         return Ok(session);
     }
-    let client_id = client_id()?;
     let uuid = account.uuid.clone();
     let directory = directory.clone();
     let (lock, refresh) = blocking({
@@ -568,9 +673,24 @@ pub(crate) async fn launch_session(
     })
     .await?;
     let services = Services::new()?;
-    let (verified, rotated) = refresh_session(&services, &client_id, &uuid, &refresh).await?;
+    let (verified, rotated, session_client_id) = if let Some(live_refresh) =
+        refresh.strip_prefix(LIVE_REFRESH_PREFIX)
+    {
+        let (verified, rotated) = refresh_live_session(&services, &uuid, live_refresh).await?;
+        let rotated = rotated.map(|secret| {
+            Secret(Zeroizing::new(format!(
+                "{LIVE_REFRESH_PREFIX}{}",
+                secret.0.as_str()
+            )))
+        });
+        (verified, rotated, LIVE_CLIENT_ID.to_owned())
+    } else {
+        let client_id = client_id()?;
+        let (verified, rotated) = refresh_session(&services, &client_id, &uuid, &refresh).await?;
+        (verified, rotated, client_id)
+    };
     let profile = verified.account.clone();
-    let session = verified.session(&client_id)?;
+    let session = verified.session(&session_client_id)?;
     blocking(move || {
         let _lock = lock;
         if let Some(rotated) = rotated {
@@ -586,6 +706,24 @@ pub(crate) async fn launch_session(
     })
     .await?;
     Ok(session)
+}
+
+async fn refresh_live_session(
+    services: &Services,
+    uuid: &str,
+    refresh: &str,
+) -> Result<(Verified, Option<Secret>), Error> {
+    if !valid_token(refresh) {
+        return Err(Error::SignInAgain);
+    }
+    let tokens = services
+        .exchange_live(&[("grant_type", "refresh_token"), ("refresh_token", refresh)])
+        .await?;
+    let verified = services.verify(&tokens.access_token, |_| {}).await?;
+    if verified.account.uuid != uuid {
+        return Err(Error::WrongProfile);
+    }
+    Ok((verified, tokens.refresh_token))
 }
 
 async fn refresh_session(

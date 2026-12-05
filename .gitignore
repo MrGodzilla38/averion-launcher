@@ -10,3 +10,5 @@ Desktop.ini
 
 # Local agent skills
 /.agents/
+
+.env

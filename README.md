@@ -25,7 +25,7 @@ On **Mods**, select **Update Fabric and managed mods** to resolve the latest com
 
 ## Microsoft sign-in
 
-**Sign in with Microsoft** (system-browser PKCE) and **Sign in with code** (device code flow) are available in **Profile**, alongside offline profiles.
+**Sign in with Microsoft** is available in **Profile** alongside offline profiles. Without `AVERION_MICROSOFT_CLIENT_ID`, Averion uses the `login.live.com` desktop OAuth flow (`oauth20_desktop.srf` redirect URL/code entry). When `AVERION_MICROSOFT_CLIENT_ID` is configured, Averion additionally enables automatic localhost PKCE sign-in and **Sign in with code** (device code flow).
 
 The authentication implementation uses browser sign-in and checks Minecraft Java ownership and the player's profile. It stores Microsoft refresh credentials in Secret Service on Linux or Credential Manager on Windows.
 

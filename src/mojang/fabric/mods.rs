@@ -2,19 +2,21 @@
 
 mod metadata;
 
-use super::{Error, Hash, Install, Jar, ManagedMod, loader, trusted_url};
-use crate::http::Https;
+use super::{Error, Hash, Install, Jar, ManagedMod, loader};
+use crate::api::{
+    Https, cache as api_cache,
+    github::{self, AVERION_CLIENT_ASSETS_URL as ASSETS},
+    modrinth,
+};
 use metadata::{Mod, ModSet, Versions, matches};
 use reqwest::Url;
 use serde::Deserialize;
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
-const API: &str = "api.modrinth.com";
-const CDN: &str = "cdn.modrinth.com";
 const FABRIC_API: &str = "P7dR8mSH";
-const RELEASES: &str = "https://api.github.com/repos/MrGodzilla38/averion-client/releases";
-const ASSETS: &str = "https://github.com/MrGodzilla38/averion-client/releases/download";
 const MAX_API_CANDIDATES: usize = 64;
+const MODRINTH_CACHE_AGE: Duration = Duration::from_secs(60 * 60);
+const GITHUB_CACHE_AGE: Duration = Duration::from_secs(15 * 60);
 
 // Alternative source once https://modrinth.com/project/averion-client/ is
 // approved, the startup check can swap the GitHub call below for a Modrinth
@@ -116,11 +118,23 @@ pub(super) async fn install(
     // GitHub returns newer releases first. Sort each page by publication
     // date and look for the newest release with a usable stack for this game.
     for page in 1..=5 {
-        let mut url = trusted_url(RELEASES, &["api.github.com"])?;
-        url.query_pairs_mut()
-            .append_pair("per_page", "10")
-            .append_pair("page", &page.to_string());
-        let mut releases: Vec<Release> = install.json(url, 4 * 1024 * 1024).await?;
+        let url =
+            github::releases_page_url(page, 10).ok_or(Error::Invalid("untrusted download URL"))?;
+        let cache_name = format!("github-averion-client-releases-p{page}.cache");
+        let replace_prefixes: &[&str] = if page == 1 {
+            &["github-averion-client-releases-p"]
+        } else {
+            &[]
+        };
+        let mut releases: Vec<Release> = install
+            .cached_json(
+                &cache_name,
+                Some(GITHUB_CACHE_AGE),
+                4 * 1024 * 1024,
+                replace_prefixes,
+                url,
+            )
+            .await?;
         let last_page = releases.len() < 10;
         releases.sort_by(|a, b| b.published_at.cmp(&a.published_at));
         for release in releases.iter().filter(|release| {
@@ -201,17 +215,33 @@ pub(super) async fn install(
 /// anything: `(tag, jar SHA-256)` when one exists, `Ok(None)` otherwise.
 pub(super) async fn check_update(
     https: &Https,
+    cache_dir: &Path,
     game: &str,
 ) -> Result<Option<(String, String)>, Error> {
     let expected = format!("averion-client-{game}.jar");
-    let mut url = trusted_url(RELEASES, &["api.github.com"])?;
-    url.query_pairs_mut().append_pair("per_page", "1");
-    let bytes = https
-        .metadata(url, 4 * 1024 * 1024)
-        .await
-        .map_err(Error::Https)?;
-    let releases: Vec<Release> =
-        serde_json::from_slice(&bytes).map_err(|_| Error::Invalid("Fabric distribution JSON"))?;
+    let url = github::latest_releases_url(1).ok_or(Error::Invalid("untrusted download URL"))?;
+    let cache_path = cache_dir.join("github-averion-client-latest.cache");
+    let releases: Vec<Release> = api_cache::load(
+        api_cache::Entry {
+            path: &cache_path,
+            max_age: Some(GITHUB_CACHE_AGE),
+            limit: 4 * 1024 * 1024,
+            force_refresh: false,
+            replace_prefixes: &[],
+        },
+        |bytes| {
+            serde_json::from_slice(bytes).map_err(|_| Error::Invalid("Fabric distribution JSON"))
+        },
+        async {
+            https
+                .metadata(url, 4 * 1024 * 1024)
+                .await
+                .map_err(Error::Https)
+        },
+        || Error::Invalid("Fabric distribution JSON"),
+        Error::cache,
+    )
+    .await?;
     let Some(release) = releases
         .into_iter()
         .find(|release| !release.draft && !release.prerelease && release.published_at.is_some())
@@ -245,7 +275,8 @@ fn client_asset(release: &Release, asset: &Asset, expected: &str) -> Result<(Jar
     {
         return Err(Error::Invalid("Averion Client release asset"));
     }
-    let url = trusted_url(&asset.browser_download_url, &["github.com"])?;
+    let url = github::trusted_asset_url(&asset.browser_download_url)
+        .ok_or(Error::Invalid("untrusted download URL"))?;
     if url.as_str() != format!("{ASSETS}/{tag}/{expected}") {
         return Err(Error::Invalid("Averion Client release asset source"));
     }
@@ -263,18 +294,19 @@ fn client_asset(release: &Release, asset: &Asset, expected: &str) -> Result<(Jar
 }
 
 async fn versions(install: &Install<'_>, project: &str) -> Result<Vec<Version>, Error> {
-    let mut url = trusted_url(
-        &format!("https://{API}/v2/project/{project}/version"),
-        &[API],
-    )?;
-    url.query_pairs_mut()
-        .append_pair("loaders", r#"["fabric"]"#)
-        .append_pair(
-            "game_versions",
-            &serde_json::to_string(&[install.game]).unwrap(),
+    let game_versions = serde_json::to_string(&[install.game]).unwrap();
+    let url = modrinth::project_versions_url(project, &game_versions)
+        .ok_or(Error::Invalid("untrusted download URL"))?;
+    let cache_name = format!("modrinth-{project}-{}.cache", install.game);
+    let mut versions: Vec<Version> = install
+        .cached_json(
+            &cache_name,
+            Some(MODRINTH_CACHE_AGE),
+            12 * 1024 * 1024,
+            &[],
+            url,
         )
-        .append_pair("include_changelog", "false");
-    let mut versions: Vec<Version> = install.json(url, 12 * 1024 * 1024).await?;
+        .await?;
     versions.retain(|version| {
         version.project_id == project
             && version.version_type == "release"
@@ -327,7 +359,8 @@ impl Version {
         if primary.next().is_some() || !file.filename.ends_with(".jar") {
             return Err(Error::Invalid("Modrinth primary mod JAR"));
         }
-        let url = trusted_url(&file.url, &[CDN])?;
+        let url =
+            modrinth::trusted_cdn_url(&file.url).ok_or(Error::Invalid("untrusted download URL"))?;
         let mut segments = url
             .path_segments()
             .ok_or(Error::Invalid("Modrinth artifact path"))?;

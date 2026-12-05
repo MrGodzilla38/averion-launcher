@@ -4,33 +4,56 @@ use iced::widget::{column, text_input};
 
 pub(super) fn view(state: &State) -> View {
     let ready = state.home_action_enabled();
-    let sign_in = if state.sign_in_cancellable {
-        action(
-            state,
-            Control::CancelMicrosoftSignIn,
-            text("Cancel sign-in"),
-            false,
-        )
+    let compact = state.compact;
+    let mut microsoft = column![].spacing(8);
+
+    if state.sign_in_cancellable {
+        microsoft = microsoft.push(
+            action(
+                state,
+                Control::CancelMicrosoftSignIn,
+                text("Cancel sign-in"),
+                false,
+            )
+            .height(44),
+        );
     } else {
-        let sign_in = action(
+        let browser_sign_in = action(
             state,
             Control::MicrosoftSignIn,
             text("Sign in with Microsoft"),
             true,
-        );
-        if MICROSOFT_SIGN_IN_ENABLED {
-            sign_in
+        )
+        .height(44);
+        let device_sign_in = action(
+            state,
+            Control::MicrosoftDeviceSignIn,
+            text("Sign in with code"),
+            false,
+        )
+        .height(44);
+
+        let buttons: View = if MICROSOFT_SIGN_IN_ENABLED {
+            if compact {
+                column![browser_sign_in, device_sign_in].spacing(8).into()
+            } else {
+                row![browser_sign_in, device_sign_in].spacing(8).into()
+            }
         } else {
-            sign_in.on_press_maybe(None).style(|_, status| {
-                let mut style = control(true, false, status);
-                style.background = Some(PANEL.into());
-                style.border.color = EDGE;
-                style.text_color = SUB;
-                style
-            })
-        }
-    };
-    let mut microsoft = column![sign_in.height(44)].spacing(4);
+            browser_sign_in
+                .on_press_maybe(None)
+                .style(|_, status| {
+                    let mut style = control(true, false, status);
+                    style.background = Some(PANEL.into());
+                    style.border.color = EDGE;
+                    style.text_color = SUB;
+                    style
+                })
+                .into()
+        };
+        microsoft = microsoft.push(buttons);
+    }
+
     if !MICROSOFT_SIGN_IN_ENABLED {
         microsoft = microsoft.push(text("Temporarily disabled").size(14).color(SUB));
     } else if state.microsoft_client_id.is_err() && state.account_status.is_empty() {
@@ -42,6 +65,47 @@ pub(super) fn view(state: &State) -> View {
     }
 
     let mut content = column![bold("Profile", 34), microsoft].spacing(16);
+    if let Some(device) = &state.device_code {
+        let actions: View = if compact {
+            column![
+                action(
+                    state,
+                    Control::OpenDeviceVerification,
+                    text("Open verification page"),
+                    true,
+                )
+                .height(44),
+                action(state, Control::CopyDeviceCode, text("Copy code"), false).height(44),
+            ]
+            .spacing(8)
+            .into()
+        } else {
+            row![
+                action(
+                    state,
+                    Control::OpenDeviceVerification,
+                    text("Open verification page"),
+                    true,
+                )
+                .height(44),
+                action(state, Control::CopyDeviceCode, text("Copy code"), false).height(44),
+            ]
+            .spacing(8)
+            .into()
+        };
+        content = content.push(section(
+            column![
+                bold("Microsoft device code", 16),
+                text("Open the verification page in your browser and enter this code:")
+                    .size(14)
+                    .color(SUB),
+                bold(device.user_code.clone(), 24).color(CYAN),
+                text(device.verification_uri.clone()).size(13).color(MUTED),
+                actions,
+            ]
+            .spacing(8),
+        ));
+    }
     if !state.account_status.is_empty() {
         content = content.push(section(
             text(state.account_status.clone()).size(14).color(MUTED),
@@ -112,7 +176,6 @@ pub(super) fn view(state: &State) -> View {
         .on_press_maybe(ready.then_some(Message::Press(Control::SaveOffline))),
     ]
     .spacing(8);
-    let compact = state.compact;
     let width = if compact { 176 } else { 320 };
     let mut portrait = column![art::profile_portrait(width, state.skin.portraits())]
         .width(width)

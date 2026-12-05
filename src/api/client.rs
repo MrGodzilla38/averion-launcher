@@ -61,7 +61,6 @@ impl Https {
             .send()
             .await
             .map_err(request_error)?;
-        // No partial responses or redirects are useful for a full artifact request.
         if response.status() != StatusCode::OK {
             return Err(Error::Status(response.status()));
         }
@@ -127,7 +126,7 @@ impl Https {
                     .get(LOCATION)
                     .and_then(|value| value.to_str().ok())
                     .and_then(|value| Url::parse(value).ok())
-                    .filter(github_asset_target)
+                    .filter(super::github::is_release_asset_target)
                     .ok_or_else(|| io_error(Error::InvalidRedirect))?;
                 self.get(target, DOWNLOAD_TIMEOUT).await.map_err(io_error)?
             }
@@ -137,13 +136,20 @@ impl Https {
     }
 }
 
-fn github_asset_target(url: &Url) -> bool {
-    url.scheme() == "https"
-        && url.host_str() == Some("release-assets.githubusercontent.com")
+pub(crate) fn parse_trusted_url(value: &str, hosts: &[&str]) -> Option<Url> {
+    let url = Url::parse(value).ok()?;
+    if url.scheme() == "https"
+        && url.host_str().is_some_and(|host| hosts.contains(&host))
+        && url.port().is_none()
         && url.username().is_empty()
         && url.password().is_none()
-        && url.port().is_none()
+        && url.query().is_none()
         && url.fragment().is_none()
+    {
+        Some(url)
+    } else {
+        None
+    }
 }
 
 fn download_response(response: reqwest::Response) -> download::Response {

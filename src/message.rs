@@ -52,6 +52,9 @@ pub enum Control {
     OfflineName,
     SaveOffline,
     MicrosoftSignIn,
+    MicrosoftDeviceSignIn,
+    OpenDeviceVerification,
+    CopyDeviceCode,
     CancelMicrosoftSignIn,
     SelectAccount(usize),
     RemoveAccount(usize),
@@ -89,6 +92,7 @@ pub enum Message {
     ModsOpened(Result<(), String>),
     OfflineNameChanged(String),
     AccountProgress(crate::account::microsoft::Stage),
+    DeviceCodePrompt(crate::account::microsoft::DeviceCodeInfo),
     AccountsUpdated(Result<crate::account::Accounts, String>, &'static str),
     ProfileSkinReady(
         u64,

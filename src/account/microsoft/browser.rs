@@ -1,4 +1,4 @@
-use super::{Error, OAUTH_SCOPE};
+use super::{AUTHORIZE_URL, Error, OAUTH_SCOPE};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::Url;
 use sha2::{Digest, Sha256};
@@ -49,7 +49,7 @@ impl Browser {
     }
 
     fn authorization_url(&self, client_id: &str) -> Url {
-        let mut url = Url::parse(super::AUTHORIZE).expect("valid authorization URL");
+        let mut url = Url::parse(AUTHORIZE_URL).expect("valid authorization URL");
         url.query_pairs_mut().extend_pairs([
             ("client_id", client_id),
             ("response_type", "code"),
@@ -69,14 +69,7 @@ impl Browser {
         client_id: &str,
         on_open: impl FnOnce(),
     ) -> Result<Zeroizing<String>, Error> {
-        #[cfg(target_os = "linux")]
-        let command = Command::new("xdg-open");
-        #[cfg(windows)]
-        let command = {
-            let mut command = Command::new("rundll32.exe");
-            command.arg("url.dll,FileProtocolHandler");
-            command
-        };
+        let command = browser_command();
         self.authorize_with(command, client_id, on_open).await
     }
 
@@ -161,6 +154,34 @@ impl Browser {
         let _ = peer.write_all(response.as_bytes()).await;
         result
     }
+}
+
+fn browser_command() -> Command {
+    #[cfg(target_os = "linux")]
+    let command = Command::new("xdg-open");
+    #[cfg(windows)]
+    let command = {
+        let mut command = Command::new("rundll32.exe");
+        command.arg("url.dll,FileProtocolHandler");
+        command
+    };
+    command
+}
+
+pub(crate) fn open_url(url: &str) -> Result<(), Error> {
+    let parsed = Url::parse(url).map_err(|_| Error::OpenBrowser)?;
+    if parsed.scheme() != "https" {
+        return Err(Error::OpenBrowser);
+    }
+    let mut command = browser_command();
+    command
+        .arg(parsed.as_str())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|_| Error::OpenBrowser)?;
+    Ok(())
 }
 
 fn random_value() -> Result<Zeroizing<String>, Error> {

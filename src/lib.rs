@@ -1,11 +1,11 @@
 mod account;
+mod api;
 mod app;
 mod catalog;
 #[cfg(target_os = "linux")]
 mod desktop_entry;
 pub mod download;
 mod game_directory;
-mod http;
 mod launch;
 mod message;
 mod mojang;

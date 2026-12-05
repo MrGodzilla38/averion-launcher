@@ -25,7 +25,7 @@ On **Mods**, select **Update Fabric and managed mods** to resolve the latest com
 
 ## Microsoft sign-in
 
-**Sign in with Microsoft** is temporarily disabled in **Profile**. Offline profiles are available in the current build.
+**Sign in with Microsoft** (system-browser PKCE) and **Sign in with code** (device code flow) are available in **Profile**, alongside offline profiles.
 
 The authentication implementation uses browser sign-in and checks Minecraft Java ownership and the player's profile. It stores Microsoft refresh credentials in Secret Service on Linux or Credential Manager on Windows.
 

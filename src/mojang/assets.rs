@@ -162,9 +162,10 @@ pub(super) fn validate(index: &Path, root: &Path, cancel: &Cancellation) -> Resu
 }
 
 fn object_url(hash: &str) -> Result<reqwest::Url, Error> {
-    let prefix = hash.get(..2).ok_or(Error::Invalid("asset object digest"))?;
-    let url = format!("https://resources.download.minecraft.net/{prefix}/{hash}");
-    super::trusted_url(&url, &["resources.download.minecraft.net"])
+    if hash.len() != 40 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(Error::Invalid("asset object digest"));
+    }
+    crate::api::mojang::asset_object_url(hash).ok_or(Error::Invalid("untrusted download URL"))
 }
 
 #[cfg(test)]

@@ -24,6 +24,15 @@ src/
   app/installation.rs      Active download plan, cancellation, retry and progress updates
   app/state.rs             Route, selection, focus order, preferences and disclosure tests
   account.rs               Offline profile validation, UUIDs and persistence
+  api/                     Centralized external API clients and endpoint builders
+    mod.rs                 API module exports
+    cache.rs               Tagged API metadata and image cache with replacement cleanup
+    client.rs              Shared HTTPS transport, trusted URL validation and request limits
+    microsoft.rs           Microsoft OAuth/Device Code, Xbox Live, XSTS and Minecraft Services API
+    mojang.rs              Mojang manifest, runtime catalog, asset and skin API endpoints
+    fabric.rs              Fabric Meta and Maven API endpoints
+    modrinth.rs            Modrinth API and CDN endpoints
+    github.rs              GitHub releases API and release asset checks
   app/game.rs              Local account and installation discovery, launch status
   launch.rs                Process ownership, output capture and exit reporting
   launch/arguments.rs       JVM and game argument resolution
@@ -33,7 +42,6 @@ src/
   download/integrity.rs    Trusted digest verification
   download/tests.rs        Deterministic transport and real filesystem tests
   game_directory.rs        Managed Linux and Windows data layout
-  http.rs                  Shared HTTPS transport and request limits
   mojang.rs                Mojang manifest, release validation and download planning
   mojang/arguments.rs      Mojang launch argument metadata and feature/OS rules
   mojang/record.rs         Verified per-version installation records

@@ -158,7 +158,10 @@ fn supports_the_published_runtime_manifests() {
     executor.block_on(async {
         let https = Https::default();
         let catalog = https
-            .metadata(trusted_url(CATALOG, METADATA_HOSTS).unwrap(), CATALOG_LIMIT)
+            .metadata(
+                crate::api::mojang::java_runtime_catalog_url().unwrap(),
+                CATALOG_LIMIT,
+            )
             .await
             .unwrap();
         let components = [

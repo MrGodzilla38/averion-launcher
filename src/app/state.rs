@@ -6,7 +6,7 @@ use crate::{
     message::{Control, Page},
 };
 
-pub(crate) const MICROSOFT_SIGN_IN_ENABLED: bool = false;
+pub(crate) const MICROSOFT_SIGN_IN_ENABLED: bool = true;
 
 /// Logical size of the window, used to scale the Home hero.
 const STARTUP_SIZE: iced::Size = iced::Size::new(1120., 720.);
@@ -40,6 +40,7 @@ pub struct State {
     pub mods_status: String,
     pub account_busy: bool,
     pub sign_in_cancellable: bool,
+    pub device_code: Option<crate::account::microsoft::DeviceCodeInfo>,
     pub microsoft_client_id: Result<String, crate::account::microsoft::Error>,
     details_visible: bool,
 }
@@ -74,6 +75,7 @@ impl Default for State {
             mods_status: String::new(),
             account_busy: false,
             sign_in_cancellable: false,
+            device_code: None,
             microsoft_client_id: crate::account::microsoft::client_id(),
             details_visible: false,
         }
@@ -137,11 +139,16 @@ impl State {
             }
             Page::Settings => order.extend([Control::Motion, Control::Presence]),
             Page::Accounts if self.sign_in_cancellable => {
-                order.push(Control::CancelMicrosoftSignIn)
+                if self.device_code.is_some() {
+                    order.push(Control::OpenDeviceVerification);
+                    order.push(Control::CopyDeviceCode);
+                }
+                order.push(Control::CancelMicrosoftSignIn);
             }
             Page::Accounts => {
                 if MICROSOFT_SIGN_IN_ENABLED {
                     order.push(Control::MicrosoftSignIn);
+                    order.push(Control::MicrosoftDeviceSignIn);
                 }
                 if self.home_action_enabled() {
                     for index in 0..self.accounts.entries.len() {
@@ -260,6 +267,9 @@ impl State {
             | Control::OfflineName
             | Control::SaveOffline
             | Control::MicrosoftSignIn
+            | Control::MicrosoftDeviceSignIn
+            | Control::OpenDeviceVerification
+            | Control::CopyDeviceCode
             | Control::CancelMicrosoftSignIn
             | Control::SelectAccount(_)
             | Control::RemoveAccount(_)

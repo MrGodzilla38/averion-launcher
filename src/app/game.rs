@@ -112,7 +112,7 @@ pub(super) fn open_mods(version: &str, browse: bool) -> Result<(), String> {
         }
     };
     if browse {
-        open(OsStr::new("https://modrinth.com/mods"))
+        open(OsStr::new(crate::api::modrinth::BROWSE_URL))
     } else {
         let directory = GameDirectory::discover().map_err(|error| error.to_string())?;
         directory

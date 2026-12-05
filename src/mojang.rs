@@ -20,12 +20,15 @@ pub(crate) use libraries::Platform;
 pub(crate) use record::Record;
 
 use crate::{
+    api::{
+        self, Https, client as http,
+        mojang::{CLIENT_HOSTS, METADATA_HOSTS},
+    },
     download::{
         self, ArtifactStatus, Cancellation, Checksum, Download, ExistingFile, Failure, Progress,
         Reporter, Stage,
     },
     game_directory::{GameDirectory, is_link},
-    http::{self, Https},
 };
 use arguments::Arguments;
 use futures::FutureExt;
@@ -41,9 +44,6 @@ use std::{
 
 use libraries::Library;
 
-const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
-const METADATA_HOSTS: &[&str] = &["piston-meta.mojang.com", "launchermeta.mojang.com"];
-const CLIENT_HOSTS: &[&str] = &["piston-data.mojang.com", "launcher.mojang.com"];
 const MANIFEST_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const MANIFEST_LIMIT: usize = 4 * 1024 * 1024;
 const VERSION_LIMIT: usize = 2 * 1024 * 1024;
@@ -371,8 +371,11 @@ impl Mojang {
             &self.https,
             selected,
             plan.java_version.major,
-            &plan.version_dir,
-            plan.repair,
+            fabric::Target {
+                version_dir: &plan.version_dir,
+                cache_dir: &directory.api_cache(),
+                repair: plan.repair,
+            },
             cancel,
             report,
         )
@@ -417,7 +420,7 @@ impl Mojang {
         validate_supported_game(selected)?;
         directory.prepare().map_err(Error::directory)?;
         let cache_dir = directory.metadata_cache();
-        let url = trusted_url(MANIFEST_URL, METADATA_HOSTS)?;
+        let url = api::mojang::manifest_url().ok_or(Error::Invalid("untrusted download URL"))?;
         let (hash, hash_hex, url) = cache::load(
             &cache_dir.join("version-manifest-v2.cache"),
             Some(MANIFEST_AGE),
@@ -434,14 +437,16 @@ impl Mojang {
             self.https.metadata(url, MANIFEST_LIMIT),
         )
         .await?;
+        let version_cache = cache_dir.join(format!("{selected}-{hash_hex}.cache"));
         let version = cache::load(
-            &cache_dir.join(format!("{selected}-{hash_hex}.cache")),
+            &version_cache,
             None,
             VERSION_LIMIT,
             |bytes| Version::parse(bytes, selected, hash),
             self.https.metadata(url, VERSION_LIMIT),
         )
         .await?;
+        cache::remove_prefixed_except(&cache_dir, &format!("{selected}-"), &version_cache);
         let version_dir = directory
             .version_directory(selected)
             .map_err(Error::directory)?;
@@ -752,20 +757,7 @@ fn safe_path(value: &str) -> Result<PathBuf, Error> {
 }
 
 fn trusted_url(value: &str, hosts: &[&str]) -> Result<Url, Error> {
-    let invalid = || Error::Invalid("untrusted download URL");
-    let url = Url::parse(value).map_err(|_| invalid())?;
-    if url.scheme() == "https"
-        && url.host_str().is_some_and(|host| hosts.contains(&host))
-        && url.port().is_none()
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.query().is_none()
-        && url.fragment().is_none()
-    {
-        Ok(url)
-    } else {
-        Err(invalid())
-    }
+    api::parse_trusted_url(value, hosts).ok_or(Error::Invalid("untrusted download URL"))
 }
 
 /// A file whose size and SHA-1 come from verified metadata or the record.
@@ -940,7 +932,8 @@ impl Mojang {
             Ok(Some(record)) => record.fabric?.client_digest()?.to_owned(),
             Ok(None) | Err(_) => return None,
         };
-        let (tag, digest) = fabric::check_client_update(&self.https, game)
+        let _ = directory.prepare_cache();
+        let (tag, digest) = fabric::check_client_update(&self.https, &directory.api_cache(), game)
             .await
             .ok()??;
         (digest != local).then_some(ClientUpdate { version: game, tag })

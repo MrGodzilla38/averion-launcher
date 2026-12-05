@@ -1,5 +1,8 @@
 use super::*;
-use crate::download::{self, Failure, Stage};
+use crate::{
+    api::mojang::MANIFEST_URL,
+    download::{self, Failure, Stage},
+};
 use futures::{executor::block_on, future};
 use serde_json::{Value, json};
 use std::{cell::Cell, fs, path::Path, time::SystemTime};

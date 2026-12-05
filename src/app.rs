@@ -282,6 +282,9 @@ impl Launcher {
             Message::Press(
                 control @ (Control::SaveOffline
                 | Control::MicrosoftSignIn
+                | Control::MicrosoftDeviceSignIn
+                | Control::OpenDeviceVerification
+                | Control::CopyDeviceCode
                 | Control::CancelMicrosoftSignIn
                 | Control::SelectAccount(_)
                 | Control::RemoveAccount(_)),
@@ -345,6 +348,9 @@ impl Launcher {
                     self.state.focus,
                     Control::SaveOffline
                         | Control::MicrosoftSignIn
+                        | Control::MicrosoftDeviceSignIn
+                        | Control::OpenDeviceVerification
+                        | Control::CopyDeviceCode
                         | Control::CancelMicrosoftSignIn
                         | Control::SelectAccount(_)
                         | Control::RemoveAccount(_)
@@ -371,12 +377,23 @@ impl Launcher {
                 }
                 if stage == crate::account::microsoft::Stage::Saving {
                     self.state.sign_in_cancellable = false;
+                    self.state.device_code = None;
+                }
+                return Task::none();
+            }
+            Message::DeviceCodePrompt(info) => {
+                if self.state.sign_in_cancellable {
+                    self.state.device_code = Some(info);
+                    self.state.account_status =
+                        crate::account::microsoft::Stage::DeviceCode.status().into();
+                    self.state.focus = Control::CopyDeviceCode;
                 }
                 return Task::none();
             }
             Message::AccountsUpdated(result, success) => {
                 self.state.account_busy = false;
                 self.state.sign_in_cancellable = false;
+                self.state.device_code = None;
                 self.sign_in_cancel.take();
                 match result {
                     Ok(accounts) => {
@@ -642,9 +659,27 @@ impl Launcher {
             self.cancel_sign_in();
             return Task::none();
         }
-        if control == Control::MicrosoftSignIn {
+        if control == Control::OpenDeviceVerification {
+            if let Some(info) = &self.state.device_code
+                && let Err(error) = account::microsoft::open_url(&info.verification_uri)
+            {
+                self.state.account_status = error.to_string();
+            }
+            return Task::none();
+        }
+        if control == Control::CopyDeviceCode {
+            if let Some(info) = &self.state.device_code {
+                self.state.account_status = "Device code copied to clipboard.".into();
+                return iced::clipboard::write(info.user_code.clone());
+            }
+            return Task::none();
+        }
+        if matches!(
+            control,
+            Control::MicrosoftSignIn | Control::MicrosoftDeviceSignIn
+        ) {
             return if state::MICROSOFT_SIGN_IN_ENABLED {
-                self.sign_in()
+                self.sign_in(control == Control::MicrosoftDeviceSignIn)
             } else {
                 Task::none()
             };
@@ -703,12 +738,17 @@ impl Launcher {
         )
     }
 
-    fn sign_in(&mut self) -> Task<Message> {
+    fn sign_in(&mut self, device_code: bool) -> Task<Message> {
+        use crate::account::microsoft::SignInProgress;
         use futures::SinkExt;
         if self.state.account_busy {
             return Task::none();
         }
-        self.state.focus = Control::MicrosoftSignIn;
+        self.state.focus = if device_code {
+            Control::MicrosoftDeviceSignIn
+        } else {
+            Control::MicrosoftSignIn
+        };
         let client_id = match &self.state.microsoft_client_id {
             Ok(client_id) => client_id.clone(),
             Err(error) => {
@@ -726,16 +766,32 @@ impl Launcher {
         self.sign_in_cancel = Some(sender);
         self.state.account_busy = true;
         self.state.sign_in_cancellable = true;
+        self.state.device_code = None;
         self.state.focus = Control::CancelMicrosoftSignIn;
         self.state.account_status = "Opening Microsoft sign-in…".into();
         Task::run(
             iced::stream::channel(
                 8,
                 move |mut events: futures::channel::mpsc::Sender<Message>| async move {
-                    let result = crate::account::microsoft::sign_in(&client_id, cancel, |stage| {
-                        let _ = events.try_send(Message::AccountProgress(stage));
-                    })
-                    .await
+                    let mut on_progress = |event| match event {
+                        SignInProgress::Stage(stage) => {
+                            let _ = events.try_send(Message::AccountProgress(stage));
+                        }
+                        SignInProgress::DeviceCode(info) => {
+                            let _ = events.try_send(Message::DeviceCodePrompt(info));
+                        }
+                    };
+                    let result = if device_code {
+                        crate::account::microsoft::sign_in_with_device_code(
+                            &client_id,
+                            cancel,
+                            &mut on_progress,
+                        )
+                        .await
+                    } else {
+                        crate::account::microsoft::sign_in(&client_id, cancel, &mut on_progress)
+                            .await
+                    }
                     .map_err(|error| error.to_string());
                     let _ = events
                         .send(Message::AccountsUpdated(result, "Microsoft account saved."))
@@ -752,6 +808,7 @@ impl Launcher {
         {
             let _ = sender.send(());
             self.state.sign_in_cancellable = false;
+            self.state.device_code = None;
             self.state.account_status = "Cancelling Microsoft sign-in…".into();
         }
     }
@@ -916,20 +973,39 @@ mod tests {
     }
 
     #[test]
-    fn disabled_microsoft_sign_in_cannot_be_focused_or_activated() {
+    fn microsoft_sign_in_controls_are_enabled_and_focusable() {
         let mut launcher = Launcher::default();
         launcher.state.navigate(Page::Accounts);
         launcher.state.microsoft_client_id = Ok("11111111-2222-3333-4444-555555555555".into());
-        assert!(!launcher.state.tabs().contains(&Control::MicrosoftSignIn));
-        assert_eq!(
+        assert!(launcher.state.tabs().contains(&Control::MicrosoftSignIn));
+        assert!(
             launcher
-                .update(Message::Press(Control::MicrosoftSignIn))
-                .units(),
-            0
+                .state
+                .tabs()
+                .contains(&Control::MicrosoftDeviceSignIn)
         );
-        launcher.state.focus = Control::MicrosoftSignIn;
-        assert_eq!(launcher.update(Message::Activate).units(), 0);
-        assert!(!launcher.state.account_busy);
+        let task = launcher.update(Message::Press(Control::MicrosoftDeviceSignIn));
+        assert_ne!(task.units(), 0);
+        assert!(launcher.state.account_busy);
+        assert!(launcher.state.sign_in_cancellable);
+
+        let _ = launcher.update(Message::DeviceCodePrompt(
+            crate::account::microsoft::DeviceCodeInfo {
+                user_code: "ABCD-1234".into(),
+                verification_uri: "https://microsoft.com/link".into(),
+            },
+        ));
+        assert!(launcher.state.device_code.is_some());
+        assert!(launcher.state.tabs().contains(&Control::CopyDeviceCode));
+        assert!(
+            launcher
+                .state
+                .tabs()
+                .contains(&Control::OpenDeviceVerification)
+        );
+        let _ = launcher.update(Message::Press(Control::CancelMicrosoftSignIn));
+        assert!(!launcher.state.sign_in_cancellable);
+        assert!(launcher.state.device_code.is_none());
     }
 
     #[test]
@@ -939,7 +1015,7 @@ mod tests {
             launcher.state.navigate(Page::Accounts);
             launcher.state.microsoft_client_id = Err(error);
 
-            assert_eq!(launcher.sign_in().units(), 0);
+            assert_eq!(launcher.sign_in(false).units(), 0);
             assert_eq!(launcher.state.account_status, error.to_string());
             assert!(
                 launcher
@@ -959,7 +1035,7 @@ mod tests {
         launcher.state.microsoft_client_id = Ok("11111111-2222-3333-4444-555555555555".into());
         launcher.state.loading_local = true;
 
-        assert_eq!(launcher.sign_in().units(), 0);
+        assert_eq!(launcher.sign_in(false).units(), 0);
         assert!(
             launcher
                 .state
@@ -968,7 +1044,7 @@ mod tests {
         );
         let _ = launcher.update(Message::LocalReady(vec![], Ok(Default::default())));
 
-        let task = launcher.sign_in();
+        let task = launcher.sign_in(false);
         assert_ne!(task.units(), 0);
         assert_eq!(launcher.state.account_status, "Opening Microsoft sign-in…");
         assert!(launcher.state.account_busy);

@@ -1,11 +1,13 @@
 //! Read-only lookup of a Java Edition player's public skin.
-use crate::http::{self, Https};
+use crate::api::{self, Https, cache as api_cache, mojang as mojang_api};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::{StatusCode, Url};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::io::Cursor;
+use std::{fs, io::Cursor, path::Path, time::Duration};
 use tiny_skia::{IntSize, Pixmap};
+
+const SKIN_CACHE_AGE: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -60,40 +62,147 @@ struct TextureMetadata {
     model: String,
 }
 
-pub(crate) async fn lookup(https: &Https, name: &str) -> Result<Skin, Error> {
+#[derive(Serialize, Deserialize)]
+struct CachedSkinMeta {
+    digest: String,
+    slim: bool,
+}
+
+pub(crate) async fn lookup_cached(
+    https: &Https,
+    cache_dir: Option<&Path>,
+    name: &str,
+) -> Result<Skin, Error> {
     super::validate_name(name).map_err(|_| Error::Missing)?;
-    let url = Url::parse(&format!(
-        "https://api.minecraftservices.com/minecraft/profile/lookup/name/{name}"
-    ))
-    .map_err(|_| Error::Unavailable)?;
-    let player: Player = json(&metadata(https, url, 4096).await?)?;
+    if let Some(dir) = cache_dir
+        && let Some(cached) = read_cached_skin(dir, name)
+    {
+        return Ok(cached);
+    }
+
+    let url = mojang_api::player_lookup_url(name).ok_or(Error::Unavailable)?;
+    let player: Player = match metadata(https, url, 4096).await {
+        Ok(bytes) => json(&bytes)?,
+        Err(Error::Missing) => {
+            if let Some(dir) = cache_dir {
+                clear_cached_skin(dir, name);
+            }
+            return Err(Error::Missing);
+        }
+        Err(error) => return Err(error),
+    };
     if !player.name.eq_ignore_ascii_case(name) || !valid_hex(&player.id, 32) {
         return Err(Error::Unavailable);
     }
 
-    let url = Url::parse(&format!(
-        "https://sessionserver.mojang.com/session/minecraft/profile/{}",
-        player.id
-    ))
-    .map_err(|_| Error::Unavailable)?;
-    let (url, digest, slim) = skin_texture(&metadata(https, url, 16 * 1024).await?, &player.id)?;
+    let url = mojang_api::session_profile_url(&player.id).ok_or(Error::Unavailable)?;
+    let session_bytes = metadata(https, url, 16 * 1024).await?;
+    let (url, digest, slim) = match skin_texture(&session_bytes, &player.id) {
+        Ok(parts) => parts,
+        Err(Error::Missing) => {
+            if let Some(dir) = cache_dir {
+                clear_cached_skin(dir, name);
+            }
+            return Err(Error::Missing);
+        }
+        Err(error) => return Err(error),
+    };
     let bytes = metadata(https, url, 64 * 1024).await?;
     if Sha256::digest(&bytes).as_slice() != digest {
         return Err(Error::Unavailable);
     }
     let texture = decode(&bytes)?;
+    if let Some(dir) = cache_dir {
+        let digest_hex = hex_sha256(&digest);
+        let _ = write_cached_skin(dir, name, &digest_hex, slim, &bytes);
+    }
     Ok(Skin {
         slim: slim && texture.height() == 64,
         texture,
     })
 }
 
+fn cache_paths(dir: &Path, name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let key = name.to_ascii_lowercase();
+    (
+        dir.join(format!("{key}.meta.cache")),
+        dir.join(format!("{key}.png")),
+    )
+}
+
+fn read_cached_skin(dir: &Path, name: &str) -> Option<Skin> {
+    let (meta_path, image_path) = cache_paths(dir, name);
+    let meta_bytes = api_cache::read(&meta_path, Some(SKIN_CACHE_AGE), 1024).ok()??;
+    let meta: CachedSkinMeta = serde_json::from_slice(&meta_bytes).ok()?;
+    let expected = parse_sha256(&meta.digest)?;
+    let image_bytes =
+        api_cache::read_image(&image_path, Some(SKIN_CACHE_AGE), 64 * 1024).ok()??;
+    if Sha256::digest(&image_bytes).as_slice() != expected {
+        return None;
+    }
+    let texture = decode(&image_bytes).ok()?;
+    Some(Skin {
+        slim: meta.slim && texture.height() == 64,
+        texture,
+    })
+}
+
+fn write_cached_skin(
+    dir: &Path,
+    name: &str,
+    digest_hex: &str,
+    slim: bool,
+    png_bytes: &[u8],
+) -> std::io::Result<()> {
+    clear_cached_skin(dir, name);
+    let (meta_path, image_path) = cache_paths(dir, name);
+    let meta = serde_json::to_vec(&CachedSkinMeta {
+        digest: digest_hex.to_owned(),
+        slim,
+    })
+    .map_err(|_| std::io::ErrorKind::InvalidData)?;
+    api_cache::write_image_replacing(&image_path, png_bytes)?;
+    api_cache::write_replacing(&meta_path, &meta, &[])?;
+    Ok(())
+}
+
+fn clear_cached_skin(dir: &Path, name: &str) {
+    let (meta_path, image_path) = cache_paths(dir, name);
+    if api_cache::open_owned(&meta_path).is_ok_and(|opened| opened.is_some()) {
+        let _ = fs::remove_file(&meta_path);
+    }
+    if fs::symlink_metadata(&image_path)
+        .is_ok_and(|metadata| metadata.is_file() && !crate::game_directory::is_link(&metadata))
+    {
+        let _ = fs::remove_file(&image_path);
+    }
+}
+
+fn parse_sha256(value: &str) -> Option<[u8; 32]> {
+    if !valid_hex(value, 64) {
+        return None;
+    }
+    let mut hash = [0; 32];
+    for (index, byte) in hash.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).ok()?;
+    }
+    Some(hash)
+}
+
+fn hex_sha256(bytes: &[u8; 32]) -> String {
+    use std::fmt::Write;
+    let mut value = String::with_capacity(64);
+    for byte in bytes {
+        write!(value, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    value
+}
+
 async fn metadata(https: &Https, url: Url, limit: usize) -> Result<Vec<u8>, Error> {
-    https
-        .metadata(url, limit)
+    mojang_api::fetch_metadata(https, url, limit)
         .await
         .map_err(|error| match error {
-            http::Error::Status(StatusCode::NOT_FOUND | StatusCode::NO_CONTENT) => Error::Missing,
+            api::Error::Status(StatusCode::NOT_FOUND | StatusCode::NO_CONTENT) => Error::Missing,
             _ => Error::Unavailable,
         })
 }
@@ -127,7 +236,7 @@ fn skin_texture(bytes: &[u8], expected_id: &str) -> Result<(Url, [u8; 32], bool)
     let skin = textures.textures.skin.ok_or(Error::Missing)?;
     let source = Url::parse(&skin.url).map_err(|_| Error::Unavailable)?;
     if !matches!(source.scheme(), "http" | "https")
-        || source.host_str() != Some("textures.minecraft.net")
+        || source.host_str() != Some(mojang_api::TEXTURE_HOST)
         || source.port().is_some()
         || !source.username().is_empty()
         || source.password().is_some()
@@ -141,9 +250,7 @@ fn skin_texture(bytes: &[u8], expected_id: &str) -> Result<(Url, [u8; 32], bool)
         .strip_prefix("/texture/")
         .filter(|value| valid_hex(value, 64))
         .ok_or(Error::Unavailable)?;
-    // Mojang still returns HTTP URLs. Fetch only the validated digest over HTTPS.
-    let url = Url::parse(&format!("https://textures.minecraft.net/texture/{digest}"))
-        .map_err(|_| Error::Unavailable)?;
+    let url = mojang_api::skin_texture_url(digest).ok_or(Error::Unavailable)?;
     let mut hash = [0; 32];
     for (index, byte) in hash.iter_mut().enumerate() {
         *byte = u8::from_str_radix(&digest[index * 2..index * 2 + 2], 16)
@@ -241,6 +348,38 @@ mod tests {
             skin_texture(&profile(ID, serde_json::json!({})), ID),
             Err(Error::Missing)
         );
+    }
+
+    #[test]
+    fn skin_cache_reads_verified_entries_and_replaces_on_rewrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let make_png = |rgba: [u8; 4]| {
+            let mut bytes = Vec::new();
+            let mut encoder = png::Encoder::new(&mut bytes, 64, 64);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder.set_color(png::ColorType::Rgba);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&rgba.repeat(64 * 64)).unwrap();
+            writer.finish().unwrap();
+            bytes
+        };
+
+        let first = make_png([10, 20, 30, 255]);
+        let first_digest = hex_sha256(&Sha256::digest(&first).into());
+        write_cached_skin(dir.path(), "Steve", &first_digest, false, &first).unwrap();
+        let loaded = read_cached_skin(dir.path(), "steve").unwrap();
+        assert!(!loaded.slim);
+        assert_eq!(&loaded.texture.data()[..4], &[10, 20, 30, 255]);
+
+        let second = make_png([40, 50, 60, 255]);
+        let second_digest = hex_sha256(&Sha256::digest(&second).into());
+        write_cached_skin(dir.path(), "Steve", &second_digest, true, &second).unwrap();
+        let updated = read_cached_skin(dir.path(), "STEVE").unwrap();
+        assert!(updated.slim);
+        assert_eq!(&updated.texture.data()[..4], &[40, 50, 60, 255]);
+
+        clear_cached_skin(dir.path(), "steve");
+        assert!(read_cached_skin(dir.path(), "steve").is_none());
     }
 
     #[test]

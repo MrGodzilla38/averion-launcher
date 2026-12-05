@@ -3,15 +3,19 @@
 mod loader;
 mod mods;
 
-use super::{Error, Https, trusted_url, verify_managed_directories};
+use super::{Error, Https, verify_managed_directories};
 use crate::{
+    api::cache as api_cache,
     download::{self, Cancellation, Checksum, Download, ExistingFile, Reporter},
     game_directory::checked_subdirectory,
 };
 use futures::FutureExt;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 const MAX_JAR: u64 = 100 * 1024 * 1024;
 pub(super) const MAIN_CLASS: &str = "net.fabricmc.loader.impl.launch.knot.KnotClient";
@@ -126,6 +130,7 @@ impl Jar {
 
 struct Install<'a> {
     https: &'a Https,
+    cache_dir: &'a Path,
     game: &'a str,
     java: u16,
     cancel: &'a Cancellation,
@@ -134,17 +139,39 @@ struct Install<'a> {
 }
 
 impl Install<'_> {
-    async fn json<T: serde::de::DeserializeOwned>(
+    async fn cached_json<T: serde::de::DeserializeOwned>(
         &self,
-        url: Url,
+        cache_name: &str,
+        max_age: Option<Duration>,
         limit: usize,
+        replace_prefixes: &[&str],
+        url: Url,
     ) -> Result<T, Error> {
-        let bytes = self
-            .cancel
-            .wait(self.https.metadata(url, limit))
-            .await?
-            .map_err(Error::Https)?;
-        serde_json::from_slice(&bytes).map_err(|_| Error::Invalid("Fabric distribution JSON"))
+        let cache_path = self.cache_dir.join(cache_name);
+        let cancel = self.cancel;
+        let https = self.https;
+        api_cache::load(
+            api_cache::Entry {
+                path: &cache_path,
+                max_age,
+                limit,
+                force_refresh: self.repair,
+                replace_prefixes,
+            },
+            |bytes| {
+                serde_json::from_slice(bytes)
+                    .map_err(|_| Error::Invalid("Fabric distribution JSON"))
+            },
+            async move {
+                cancel
+                    .wait(https.metadata(url, limit))
+                    .await?
+                    .map_err(Error::Https)
+            },
+            || Error::Invalid("Fabric distribution JSON"),
+            Error::cache,
+        )
+        .await
     }
 
     async fn download(
@@ -167,26 +194,32 @@ impl Install<'_> {
     }
 }
 
+pub(super) struct Target<'a> {
+    pub(super) version_dir: &'a Path,
+    pub(super) cache_dir: &'a Path,
+    pub(super) repair: bool,
+}
+
 pub(super) async fn install(
     https: &Https,
     game: &str,
     java: u16,
-    version_dir: &Path,
-    repair: bool,
+    target: Target<'_>,
     cancel: &Cancellation,
     report: &Reporter,
 ) -> Result<Fabric, Error> {
     let install = Install {
         https,
+        cache_dir: target.cache_dir,
         game,
         java,
         cancel,
         report,
-        repair,
+        repair: target.repair,
     };
-    let mods_dir =
-        checked_subdirectory(version_dir, Path::new("fabric/mods")).map_err(Error::directory)?;
-    let lib_dir = checked_subdirectory(version_dir, Path::new("fabric/libraries"))
+    let mods_dir = checked_subdirectory(target.version_dir, Path::new("fabric/mods"))
+        .map_err(Error::directory)?;
+    let lib_dir = checked_subdirectory(target.version_dir, Path::new("fabric/libraries"))
         .map_err(Error::directory)?;
     let (loader, profile, managed) = mods::install(&install, &mods_dir).await?;
     let libraries = loader::install(&install, &profile, &lib_dir).await?;
@@ -204,9 +237,10 @@ pub(super) async fn install(
 /// `(tag, jar SHA-256)` when one exists, `Ok(None)` otherwise.
 pub(super) async fn check_client_update(
     https: &Https,
+    cache_dir: &Path,
     game: &str,
 ) -> Result<Option<(String, String)>, Error> {
-    mods::check_update(https, game).await
+    mods::check_update(https, cache_dir, game).await
 }
 
 impl Fabric {
@@ -343,12 +377,25 @@ mod tests {
             let https = Https::default();
             for (game, java) in [("1.20", 17), ("1.16.5", 8), ("26.3", 25)] {
                 let target = root.path().join(game);
+                let cache_dir = root.path().join("cache");
                 std::fs::create_dir(&target).unwrap();
+                std::fs::create_dir_all(&cache_dir).unwrap();
                 let (_cancel, cancellation) = download::cancellation();
                 let report = |_| future::ready(()).boxed();
-                let stack = install(&https, game, java, &target, false, &cancellation, &report)
-                    .await
-                    .unwrap_or_else(|error| panic!("Minecraft {game}: {error}"));
+                let stack = install(
+                    &https,
+                    game,
+                    java,
+                    Target {
+                        version_dir: &target,
+                        cache_dir: &cache_dir,
+                        repair: false,
+                    },
+                    &cancellation,
+                    &report,
+                )
+                .await
+                .unwrap_or_else(|error| panic!("Minecraft {game}: {error}"));
                 stack.verify(&target, &cancellation).unwrap();
                 assert!(stack.mods.iter().any(|item| item.id == "averion_client"));
                 assert!(stack.mods.iter().any(|item| item.id == "lithium"

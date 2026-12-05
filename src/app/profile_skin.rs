@@ -1,6 +1,7 @@
 use crate::{
     account::skin::{self, Error},
-    http::Https,
+    api::Https,
+    game_directory::GameDirectory,
     message::Message,
     ui::art::skin::{Portraits, portraits},
 };
@@ -39,9 +40,13 @@ impl Preview {
         let https = self.https.clone();
         let (task, handle) = Task::perform(
             async move {
+                let cache_dir = GameDirectory::discover().ok().and_then(|directory| {
+                    directory.prepare_cache().ok()?;
+                    Some(directory.skin_cache())
+                });
                 let skin = tokio::time::timeout(
                     std::time::Duration::from_secs(10),
-                    skin::lookup(&https, &name),
+                    skin::lookup_cached(&https, cache_dir.as_deref(), &name),
                 )
                 .await
                 .map_err(|_| Error::Unavailable)??;

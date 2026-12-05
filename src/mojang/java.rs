@@ -2,9 +2,7 @@ mod detect;
 pub(crate) use detect::configure;
 mod package;
 
-use super::{
-    Artifact, ArtifactJson, Error, Https, METADATA_HOSTS, cache, hex_sha1, parse_sha1, trusted_url,
-};
+use super::{Artifact, ArtifactJson, Error, Https, METADATA_HOSTS, cache, hex_sha1, parse_sha1};
 use crate::{
     download::{Cancellation, Failure, Progress, Reporter, Stage},
     game_directory::{GameDirectory, checked_subdirectory, is_link},
@@ -17,7 +15,6 @@ use std::{
     time::Duration,
 };
 
-const CATALOG: &str = "https://piston-meta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
 const CATALOG_LIMIT: usize = 1024 * 1024;
 const PACKAGE_LIMIT: usize = 2 * 1024 * 1024;
 const CATALOG_AGE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -163,7 +160,8 @@ async fn managed(
     }
 
     status(requirement, Stage::Resolving, cancel, report).await?;
-    let url = trusted_url(CATALOG, METADATA_HOSTS)?;
+    let url = crate::api::mojang::java_runtime_catalog_url()
+        .ok_or(Error::Invalid("untrusted download URL"))?;
     let manifest = cancel
         .wait(cache::load(
             &cache_dir.join("java-runtime-catalog.cache"),

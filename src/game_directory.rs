@@ -46,18 +46,29 @@ impl GameDirectory {
         }
         ensure_directory(&self.root.join("assets/indexes"))?;
         ensure_directory(&self.log_configs())?;
-        ensure_directory(&self.metadata_cache())
+        ensure_directory(&self.metadata_cache())?;
+        ensure_directory(&self.api_cache())?;
+        ensure_directory(&self.skin_cache())
     }
 
-    /// Prepares only the root and configuration directory, so saving an
-    /// account does not require the full installation layout.
-    pub(crate) fn prepare_config(&self) -> io::Result<()> {
+    pub(crate) fn prepare_cache(&self) -> io::Result<()> {
         ensure_directory(&self.root)?;
-        ensure_directory(&self.root.join("config"))
+        ensure_directory(&self.root.join("cache"))?;
+        ensure_directory(&self.metadata_cache())?;
+        ensure_directory(&self.api_cache())?;
+        ensure_directory(&self.skin_cache())
     }
 
     pub(crate) fn metadata_cache(&self) -> PathBuf {
         self.root.join("cache/mojang")
+    }
+
+    pub(crate) fn api_cache(&self) -> PathBuf {
+        self.root.join("cache/api")
+    }
+
+    pub(crate) fn skin_cache(&self) -> PathBuf {
+        self.root.join("cache/skins")
     }
 
     /// Public account identities and the active selection.
@@ -66,6 +77,11 @@ impl GameDirectory {
     }
 
     /// Mojang logging configuration files named by version metadata.
+    pub(crate) fn prepare_config(&self) -> io::Result<()> {
+        ensure_directory(&self.root)?;
+        ensure_directory(&self.root.join("config"))
+    }
+
     pub(crate) fn log_configs(&self) -> PathBuf {
         self.root.join("assets/log_configs")
     }

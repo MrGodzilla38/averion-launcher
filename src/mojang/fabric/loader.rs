@@ -1,11 +1,11 @@
-use super::{Error, Hash, Install, Jar, Library, MAIN_CLASS, trusted_url};
-use crate::download;
+use super::{Error, Hash, Install, Jar, Library, MAIN_CLASS};
+use crate::{api::fabric as fabric_api, download};
 use serde::Deserialize;
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::BTreeSet, path::Path, time::Duration};
 
-const META: &str = "meta.fabricmc.net";
-const MAVEN: &str = "maven.fabricmc.net";
 const LOADER_GROUP: &str = "net.fabricmc:fabric-loader:";
+const LOADER_CACHE_AGE: Duration = Duration::from_secs(60 * 60);
+const PROFILE_CACHE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Deserialize)]
 struct LoaderEntry {
@@ -44,11 +44,18 @@ struct MavenLibrary {
 }
 
 pub(super) async fn stable_versions(install: &Install<'_>) -> Result<Vec<String>, Error> {
-    let url = trusted_url(
-        &format!("https://{META}/v2/versions/loader/{}", install.game),
-        &[META],
-    )?;
-    let entries: Vec<LoaderEntry> = install.json(url, 4 * 1024 * 1024).await?;
+    let url = fabric_api::loader_versions_url(install.game)
+        .ok_or(Error::Invalid("untrusted download URL"))?;
+    let cache_name = format!("fabric-loader-versions-{}.cache", install.game);
+    let entries: Vec<LoaderEntry> = install
+        .cached_json(
+            &cache_name,
+            Some(LOADER_CACHE_AGE),
+            4 * 1024 * 1024,
+            &[],
+            url,
+        )
+        .await?;
     Ok(entries
         .into_iter()
         .filter(|item| item.loader.stable && valid_loader(&item.loader.version))
@@ -60,14 +67,19 @@ pub(super) async fn profile(install: &Install<'_>, loader: &str) -> Result<Profi
     if !valid_loader(loader) {
         return Err(Error::Invalid("Fabric Loader version"));
     }
-    let url = trusted_url(
-        &format!(
-            "https://{META}/v2/versions/loader/{}/{loader}/profile/json",
-            install.game
-        ),
-        &[META],
-    )?;
-    let profile: Profile = install.json(url, 256 * 1024).await?;
+    let url = fabric_api::loader_profile_url(install.game, loader)
+        .ok_or(Error::Invalid("untrusted download URL"))?;
+    let cache_name = format!("fabric-profile-{}-{loader}.cache", install.game);
+    let replace_prefix = format!("fabric-profile-{}-", install.game);
+    let profile: Profile = install
+        .cached_json(
+            &cache_name,
+            Some(PROFILE_CACHE_AGE),
+            256 * 1024,
+            &[&replace_prefix],
+            url,
+        )
+        .await?;
     if profile.inherits != install.game
         || profile.main_class != MAIN_CLASS
         || profile.id != format!("fabric-loader-{loader}-{}", install.game)
@@ -169,17 +181,16 @@ pub(super) async fn install(
     let mut libraries = Vec::new();
     let mut published = BTreeSet::new();
     for item in &profile.libraries {
-        if item.url != "https://maven.fabricmc.net/" {
+        if item.url != fabric_api::MAVEN_URL {
             return Err(Error::Invalid("Fabric Maven repository"));
         }
-        let url = trusted_url(
-            &format!("{}{path}", item.url, path = maven_path(&item.name)?),
-            &[MAVEN],
-        )?;
+        let url = fabric_api::library_url(&item.url, &maven_path(&item.name)?)
+            .ok_or(Error::Invalid("untrusted download URL"))?;
         let hash = match &item.sha256 {
             Some(hash) => hash.to_ascii_lowercase(),
             None => {
-                let checksum_url = trusted_url(&format!("{url}.sha256"), &[MAVEN])?;
+                let checksum_url = fabric_api::library_checksum_url(&url)
+                    .ok_or(Error::Invalid("untrusted download URL"))?;
                 let bytes = install
                     .cancel
                     .wait(install.https.metadata(checksum_url, 256))

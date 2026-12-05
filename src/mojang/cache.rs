@@ -77,6 +77,9 @@ pub(super) fn read(
 fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let replace = open_owned(path)?.is_some();
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    if replace && path.exists() {
+        fs::remove_file(path)?;
+    }
     let mut stage = tempfile::Builder::new()
         .prefix(".averion-")
         .suffix(".part")
@@ -84,11 +87,27 @@ fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
     stage.write_all(CACHE_TAG)?;
     stage.write_all(bytes)?;
     stage.as_file().sync_all()?;
-    if replace {
-        stage.persist(path)
-    } else {
-        stage.persist_noclobber(path)
-    }
-    .map_err(|error| error.error)?;
+    stage.persist_noclobber(path).map_err(|error| error.error)?;
     Ok(())
+}
+
+pub(super) fn remove_prefixed_except(dir: &Path, prefix: &str, keep: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let candidate = entry.path();
+        if candidate == keep {
+            continue;
+        }
+        let Some(name) = candidate.file_name().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        if !name.starts_with(prefix) {
+            continue;
+        }
+        if open_owned(&candidate).is_ok_and(|opened| opened.is_some()) {
+            let _ = fs::remove_file(&candidate);
+        }
+    }
 }

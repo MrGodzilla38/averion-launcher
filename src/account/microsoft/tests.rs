@@ -1,13 +1,17 @@
 use super::*;
+use crate::api::microsoft::{Endpoints, MicrosoftApi};
+use reqwest::Client;
 use std::cell::RefCell;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
 };
+use zeroize::Zeroizing;
 
 const CLIENT: &str = "11111111-2222-3333-4444-555555555555";
 const UUID: &str = "12345678-1234-4abc-abcd-123456789abc";
 const OAUTH: &str = r#"{"access_token":"mock-ms-access","refresh_token":"mock-rotated-refresh","token_type":"Bearer","expires_in":3600}"#;
+const DEVICE_CODE: &str = r#"{"device_code":"mock-device-code","user_code":"ABCD-1234","verification_uri":"https://microsoft.com/link","expires_in":900,"interval":1}"#;
 const XBOX: &str =
     r#"{"Token":"mock-xbox","DisplayClaims":{"xui":[{"uhs":"1234567890123456","xid":"4567"}]}}"#;
 const XSTS: &str = r#"{"Token":"mock-xsts","DisplayClaims":{"xui":[{"uhs":"1234567890123456"}]}}"#;
@@ -123,30 +127,37 @@ async fn services(steps: Vec<Step>) -> (Services, tokio::task::JoinHandle<()>) {
                     "missing {expected} in {request}"
                 );
             }
-            stream.write_all(format!(
-                "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                step.status, step.body.len(), step.body,
-            ).as_bytes()).await.unwrap();
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        step.status,
+                        step.body.len(),
+                        step.body,
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
         }
     });
-    (
-        Services {
-            client: Client::builder()
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .unwrap(),
-            endpoints: Endpoints {
-                oauth: format!("{base}/token"),
-                xbox: format!("{base}/xbox"),
-                xsts: format!("{base}/xsts"),
-                minecraft: format!("{base}/minecraft"),
-                entitlements: format!("{base}/entitlements"),
-                profile: format!("{base}/profile"),
-            },
+    let api = MicrosoftApi::with_endpoints(
+        Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap(),
+        Endpoints {
+            oauth: format!("{base}/token"),
+            device_code: format!("{base}/devicecode"),
+            xbox: format!("{base}/xbox"),
+            xsts: format!("{base}/xsts"),
+            minecraft: format!("{base}/minecraft"),
+            entitlements: format!("{base}/entitlements"),
+            profile: format!("{base}/profile"),
         },
-        task,
-    )
+    );
+    (Services { api }, task)
 }
 
 fn run(test: impl std::future::Future<Output = ()>) {
@@ -211,6 +222,79 @@ fn exchanges_pkce_code_checks_ownership_and_builds_authenticated_launch_session(
         assert_eq!(session.access_token.as_str(), "mock-minecraft-access");
         assert_eq!(session.client_id, CLIENT);
         assert_eq!(session.xuid, "4567");
+        server.await.unwrap();
+    });
+}
+
+#[test]
+fn xbox_retries_without_prefix_and_with_t_prefix_on_unauthorized() {
+    run(async {
+        let mut steps = vec![
+            Step {
+                start: "POST /xbox",
+                contains: &[r#""RpsTicket":"d=mock-ms-access""#],
+                status: "401 Unauthorized",
+                body: "{}",
+            },
+            Step {
+                start: "POST /xbox",
+                contains: &[r#""RpsTicket":"mock-ms-access""#],
+                status: "401 Unauthorized",
+                body: "{}",
+            },
+            Step::ok("POST /xbox", &[r#""RpsTicket":"t=mock-ms-access""#], XBOX),
+        ];
+        steps.extend(game_steps().into_iter().skip(1));
+        let (services, server) = services(steps).await;
+        let verified = services
+            .verify(&Secret(Zeroizing::new("mock-ms-access".into())), |_| {})
+            .await
+            .unwrap();
+        assert_eq!(verified.account.name(), "ExamplePlayer");
+        server.await.unwrap();
+    });
+}
+
+#[test]
+fn device_code_flow_polls_pending_and_completes_xbox_minecraft_verification() {
+    run(async {
+        let mut steps = vec![
+            Step::ok(
+                "POST /devicecode",
+                &[
+                    "client_id=11111111-2222-3333-4444-555555555555",
+                    "scope=XboxLive.signin+offline_access",
+                ],
+                DEVICE_CODE,
+            ),
+            Step {
+                start: "POST /token",
+                contains: &[
+                    "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code",
+                    "device_code=mock-device-code",
+                ],
+                status: "400 Bad Request",
+                body: r#"{"error":"authorization_pending"}"#,
+            },
+            Step::ok("POST /token", &["device_code=mock-device-code"], OAUTH),
+        ];
+        steps.extend(game_steps());
+        let (services, server) = services(steps).await;
+        let (_sender, cancel) = crate::download::cancellation();
+        let mut seen_prompt = None;
+        let tokens = services
+            .device_code_sign_in(CLIENT, &cancel, |event| {
+                if let SignInProgress::DeviceCode(info) = event {
+                    seen_prompt = Some(info);
+                }
+            })
+            .await
+            .unwrap();
+        let prompt = seen_prompt.unwrap();
+        assert_eq!(prompt.user_code, "ABCD-1234");
+        assert_eq!(prompt.verification_uri, "https://microsoft.com/link");
+        let verified = services.verify(&tokens.access_token, |_| {}).await.unwrap();
+        assert_eq!(verified.account.name(), "ExamplePlayer");
         server.await.unwrap();
     });
 }

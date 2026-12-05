@@ -1,8 +1,8 @@
 use super::super::{
-    Artifact, ArtifactJson, CLIENT_HOSTS, Error, Https, hex_sha1, parse_sha1, safe_path,
-    trusted_url,
+    Artifact, ArtifactJson, Error, Https, hex_sha1, parse_sha1, safe_path, trusted_url,
 };
 use crate::{
+    config::env,
     download::{
         self, ArtifactStatus, Cancellation, Checksum, Download, ExistingFile, Failure, Progress,
         Reporter, Response, Stage,
@@ -321,7 +321,7 @@ fn artifact(item: ArtifactJson) -> Result<Artifact, Error> {
     Ok(Artifact {
         sha1: parse_sha1(&item.sha1)?,
         size: item.size,
-        url: trusted_url(&item.url, CLIENT_HOSTS)?,
+        url: trusted_url(&item.url, env::list("AVERION_CLIENT_HOSTS"))?,
     })
 }
 

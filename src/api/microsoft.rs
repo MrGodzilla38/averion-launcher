@@ -1,25 +1,17 @@
 use super::client::Https;
+use crate::config::env;
 use reqwest::{RequestBuilder, StatusCode, Url, header::ACCEPT};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
 use std::time::Duration;
 use zeroize::Zeroizing;
 
-pub(crate) const AUTHORIZE_URL: &str =
-    "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize";
 pub(crate) const OAUTH_SCOPE: &str = "XboxLive.signin offline_access";
-pub(crate) const LIVE_AUTHORIZE_URL: &str = "https://login.live.com/oauth20_authorize.srf";
-pub(crate) const LIVE_REDIRECT_URI: &str = "https://login.live.com/oauth20_desktop.srf";
 pub(crate) const LIVE_CLIENT_ID: &str = "00000000402b5328";
 pub(crate) const LIVE_SCOPE: &str = "service::user.auth.xboxlive.com::MBI_SSL";
 const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 const RESPONSE_LIMIT: usize = 256 * 1024;
 const TOKEN_LIMIT: usize = 32 * 1024;
-const VERIFICATION_HOSTS: &[&str] = &[
-    "microsoft.com",
-    "www.microsoft.com",
-    "login.microsoftonline.com",
-];
 
 #[derive(Clone)]
 pub(crate) struct Endpoints {
@@ -36,15 +28,14 @@ pub(crate) struct Endpoints {
 impl Default for Endpoints {
     fn default() -> Self {
         Self {
-            oauth: "https://login.microsoftonline.com/consumers/oauth2/v2.0/token".into(),
-            live_token: "https://login.live.com/oauth20_token.srf".into(),
-            device_code: "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode"
-                .into(),
-            xbox: "https://user.auth.xboxlive.com/user/authenticate".into(),
-            xsts: "https://xsts.auth.xboxlive.com/xsts/authorize".into(),
-            minecraft: "https://api.minecraftservices.com/authentication/login_with_xbox".into(),
-            entitlements: "https://api.minecraftservices.com/entitlements/mcstore".into(),
-            profile: "https://api.minecraftservices.com/minecraft/profile".into(),
+            oauth: env::get("AVERION_MS_TOKEN_URL").into(),
+            live_token: env::get("AVERION_MS_LIVE_TOKEN_URL").into(),
+            device_code: env::get("AVERION_MS_DEVICE_CODE_URL").into(),
+            xbox: env::get("AVERION_MS_XBOX_URL").into(),
+            xsts: env::get("AVERION_MS_XSTS_URL").into(),
+            minecraft: env::get("AVERION_MS_MC_AUTH_URL").into(),
+            entitlements: env::get("AVERION_MS_ENTITLEMENTS_URL").into(),
+            profile: env::get("AVERION_MS_PROFILE_URL").into(),
         }
     }
 }
@@ -214,7 +205,7 @@ impl MicrosoftApi {
     ) -> Result<OAuthTokens, ApiError> {
         let mut form = vec![
             ("client_id", LIVE_CLIENT_ID),
-            ("redirect_uri", LIVE_REDIRECT_URI),
+            ("redirect_uri", env::get("AVERION_MS_LIVE_REDIRECT_URI")),
             ("scope", LIVE_SCOPE),
         ];
         form.extend_from_slice(grant);
@@ -307,7 +298,7 @@ impl MicrosoftApi {
                             "SiteName": "user.auth.xboxlive.com",
                             "RpsTicket": ticket.as_str()
                         },
-                        "RelyingParty": "http://auth.xboxlive.com",
+                        "RelyingParty": env::get("AVERION_MS_XBOX_RELYING_PARTY"),
                         "TokenType": "JWT"
                     })),
                 ApiStage::Xbox,
@@ -335,7 +326,7 @@ impl MicrosoftApi {
                         "SandboxId": "RETAIL",
                         "UserTokens": [xbl_token]
                     },
-                    "RelyingParty": "rp://api.minecraftservices.com/",
+                    "RelyingParty": env::get("AVERION_MS_MC_RELYING_PARTY"),
                     "TokenType": "JWT"
                 })),
             ApiStage::Xbox,
@@ -396,7 +387,7 @@ fn validate_device_code(response: &DeviceCodeResponse) -> Result<(), ApiError> {
         url.scheme() == "https"
             && url
                 .host_str()
-                .is_some_and(|host| VERIFICATION_HOSTS.contains(&host))
+                .is_some_and(|host| env::list("AVERION_MS_VERIFICATION_HOSTS").contains(&host))
             && url.port().is_none()
             && url.username().is_empty()
             && url.password().is_none()

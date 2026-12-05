@@ -893,9 +893,10 @@ impl Launcher {
             }
             Err(_) => {
                 self.state.live_redirect_input = input;
-                self.state.account_status =
-                    "Paste the redirected https://login.live.com/oauth20_desktop.srf?code=... URL or authorization code."
-                        .into();
+                self.state.account_status = format!(
+                    "Paste the redirected {}?code=... URL or authorization code.",
+                    crate::config::env::get("AVERION_MS_LIVE_REDIRECT_URI")
+                );
                 self.state.focus = Control::LiveRedirectInput;
                 return operation::focus("live-redirect-input");
             }
@@ -1121,7 +1122,7 @@ mod tests {
         let _ = launcher.update(Message::DeviceCodePrompt(
             crate::account::microsoft::DeviceCodeInfo {
                 user_code: "ABCD-1234".into(),
-                verification_uri: "https://microsoft.com/link".into(),
+                verification_uri: crate::config::env::get("AVERION_TEST_VERIFICATION_URI").into(),
             },
         ));
         assert!(launcher.state.device_code.is_some());
@@ -1154,7 +1155,9 @@ mod tests {
                 .account_status
                 .contains("AVERION_MICROSOFT_CLIENT_ID")
         );
-        assert!(launcher.state.account_status.contains("http://localhost"));
+        let callback = crate::config::env::get("AVERION_MS_CALLBACK_URL");
+        let origin = callback.split('{').next().unwrap_or(callback);
+        assert!(launcher.state.account_status.contains(origin));
         assert!(!launcher.state.account_busy);
 
         launcher.state.microsoft_client_id = Err(SignInError::MissingClientId);
@@ -1180,9 +1183,10 @@ mod tests {
         assert!(!launcher.state.account_busy);
         assert!(launcher.state.live_sign_in_open);
 
-        let _ = launcher.update(Message::LiveRedirectChanged(
-            "https://login.live.com/oauth20_desktop.srf?code=mock-live-code".into(),
-        ));
+        let _ = launcher.update(Message::LiveRedirectChanged(format!(
+            "{}?code=mock-live-code",
+            crate::config::env::get("AVERION_MS_LIVE_REDIRECT_URI")
+        )));
         let task = launcher.update(Message::Press(Control::CompleteLiveSignIn));
         assert_ne!(task.units(), 0);
         assert!(launcher.state.account_busy);

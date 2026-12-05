@@ -5,13 +5,12 @@ use super::{
     safe_path,
 };
 use crate::{
+    config::env,
     download::{Cancellation, Download},
     game_directory::checked_subdirectory,
 };
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::Path};
-
-const LIBRARY_HOSTS: &[&str] = &["libraries.minecraft.net"];
 
 #[derive(Clone, Copy)]
 pub(crate) struct Platform {
@@ -227,7 +226,8 @@ pub(super) fn classpath(
             return Err(Error::Invalid("library JAR path"));
         }
         if seen.insert(artifact.path.to_ascii_lowercase()) {
-            let artifact = Artifact::validate(artifact.artifact, LIBRARY_HOSTS)?;
+            let artifact =
+                Artifact::validate(artifact.artifact, env::list("AVERION_LIBRARY_HOSTS"))?;
             result.push(CheckedFile {
                 path: root.join(path),
                 size: artifact.size,
@@ -253,7 +253,7 @@ fn add(
     {
         return Err(Error::Invalid("library JAR path"));
     }
-    let artifact = Artifact::validate(file.artifact, LIBRARY_HOSTS)?;
+    let artifact = Artifact::validate(file.artifact, env::list("AVERION_LIBRARY_HOSTS"))?;
     let identity = LibraryIdentity {
         path: file.path.clone(),
         sha1: artifact.sha1,

@@ -185,7 +185,10 @@ mod tests {
         assert_eq!(plan.len(), 1);
         assert_eq!(
             object_url(hash).unwrap().as_str(),
-            "https://resources.download.minecraft.net/a9/a9993e364706816aba3e25717850c26c9cd0d89d"
+            format!(
+                "{}a9/{hash}",
+                crate::config::env::get("AVERION_ASSET_BASE_URL")
+            )
         );
         assert_eq!(plan[0].destination, base.path().join("a9").join(hash));
         assert_eq!(plan[0].expected_size, Some(3));

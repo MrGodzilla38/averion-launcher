@@ -1,14 +1,12 @@
 use super::client::parse_trusted_url;
+use crate::config::env;
 use reqwest::Url;
 
-pub(crate) const API_HOST: &str = "api.modrinth.com";
-pub(crate) const CDN_HOST: &str = "cdn.modrinth.com";
-pub(crate) const BROWSE_URL: &str = "https://modrinth.com/mods";
-
 pub(crate) fn project_versions_url(project: &str, game_versions_json: &str) -> Option<Url> {
+    let base = env::get("AVERION_MODRINTH_API_URL");
     let mut url = parse_trusted_url(
-        &format!("https://{API_HOST}/v2/project/{project}/version"),
-        &[API_HOST],
+        &format!("{base}v2/project/{project}/version"),
+        &[env::host("AVERION_MODRINTH_API_URL")],
     )?;
     url.query_pairs_mut()
         .append_pair("loaders", r#"["fabric"]"#)
@@ -18,5 +16,5 @@ pub(crate) fn project_versions_url(project: &str, game_versions_json: &str) -> O
 }
 
 pub(crate) fn trusted_cdn_url(value: &str) -> Option<Url> {
-    parse_trusted_url(value, &[CDN_HOST])
+    parse_trusted_url(value, &[env::host("AVERION_MODRINTH_CDN_URL")])
 }

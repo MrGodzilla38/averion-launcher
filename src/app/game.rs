@@ -112,7 +112,9 @@ pub(super) fn open_mods(version: &str, browse: bool) -> Result<(), String> {
         }
     };
     if browse {
-        open(OsStr::new(crate::api::modrinth::BROWSE_URL))
+        open(OsStr::new(crate::config::env::get(
+            "AVERION_MODRINTH_BROWSE_URL",
+        )))
     } else {
         let directory = GameDirectory::discover().map_err(|error| error.to_string())?;
         directory

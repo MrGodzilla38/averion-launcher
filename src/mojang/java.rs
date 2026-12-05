@@ -2,7 +2,8 @@ mod detect;
 pub(crate) use detect::configure;
 mod package;
 
-use super::{Artifact, ArtifactJson, Error, Https, METADATA_HOSTS, cache, hex_sha1, parse_sha1};
+use super::{Artifact, ArtifactJson, Error, Https, cache, hex_sha1, parse_sha1};
+use crate::config::env;
 use crate::{
     download::{Cancellation, Failure, Progress, Reporter, Stage},
     game_directory::{GameDirectory, checked_subdirectory, is_link},
@@ -96,7 +97,7 @@ fn select_catalog(
             size: release.manifest.size,
             url: release.manifest.url.clone(),
         },
-        METADATA_HOSTS,
+        env::list("AVERION_METADATA_HOSTS"),
     )
 }
 

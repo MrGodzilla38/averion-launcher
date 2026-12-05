@@ -1,4 +1,5 @@
-use super::{AUTHORIZE_URL, Error, OAUTH_SCOPE};
+use super::{Error, OAUTH_SCOPE};
+use crate::config::env;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::Url;
 use sha2::{Digest, Sha256};
@@ -31,7 +32,8 @@ impl Browser {
             .map_err(|_| Error::BrowserCallback)?
             .port();
         let redirect =
-            Url::parse(&format!("http://localhost:{port}/")).expect("valid loopback URL");
+            Url::parse(&env::get("AVERION_MS_CALLBACK_URL").replace("{port}", &port.to_string()))
+                .expect("valid loopback URL");
         Ok(Self {
             listener,
             redirect,
@@ -49,7 +51,8 @@ impl Browser {
     }
 
     fn authorization_url(&self, client_id: &str) -> Url {
-        let mut url = Url::parse(AUTHORIZE_URL).expect("valid authorization URL");
+        let mut url =
+            Url::parse(env::get("AVERION_MS_AUTHORIZE_URL")).expect("valid authorization URL");
         url.query_pairs_mut().extend_pairs([
             ("client_id", client_id),
             ("response_type", "code"),
@@ -290,8 +293,9 @@ mod tests {
             assert_eq!(query["redirect_uri"], browser.redirect());
             assert_eq!(query["code_challenge_method"], "S256");
             let port = browser.redirect.port().unwrap();
+            let host = format!("{}:{port}", browser.redirect.host_str().unwrap());
             let request = format!(
-                "GET /?state={}&code=test-code HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n",
+                "GET /?state={}&code=test-code HTTP/1.1\r\nHost: {host}\r\n\r\n",
                 query["state"]
             );
             let (code, ()) = timeout(Duration::from_secs(5), async {
@@ -324,7 +328,14 @@ mod tests {
 
     #[test]
     fn rejects_wrong_state_duplicate_parameters_paths_and_hosts() {
-        let redirect = Url::parse("http://localhost:8765/").unwrap();
+        let redirect =
+            Url::parse(&env::get("AVERION_MS_CALLBACK_URL").replace("{port}", "8765")).unwrap();
+        let host = format!(
+            "{}:{}",
+            redirect.host_str().unwrap(),
+            redirect.port().unwrap()
+        );
+        let untrusted_host = format!("{}:8765", env::get("AVERION_TEST_UNTRUSTED_HOST"));
         let run = |query: &str, host: &str| {
             callback(
                 &format!("GET {query} HTTP/1.1\r\nHost: {host}\r\n\r\n"),
@@ -333,25 +344,25 @@ mod tests {
             )
         };
         assert_eq!(
-            run("/?state=expected&code=one%2Btwo", "localhost:8765")
+            run("/?state=expected&code=one%2Btwo", &host)
                 .unwrap()
                 .unwrap()
                 .as_str(),
             "one+two"
         );
         for query in [
-            "/?state=other&code=a",
-            "/?state=expected&state=expected&code=a",
-            "/?state=expected&code=a&code=b",
-            "/?state=expected&code=a&error=access_denied",
-            "/wrong?state=expected&code=a",
-            "//localhost:8765/?state=expected&code=a",
+            "/?state=other&code=a".to_owned(),
+            "/?state=expected&state=expected&code=a".to_owned(),
+            "/?state=expected&code=a&code=b".to_owned(),
+            "/?state=expected&code=a&error=access_denied".to_owned(),
+            "/wrong?state=expected&code=a".to_owned(),
+            format!("//{host}/?state=expected&code=a"),
         ] {
-            assert!(run(query, "localhost:8765").is_none(), "{query}");
+            assert!(run(&query, &host).is_none(), "{query}");
         }
-        assert!(run("/?state=expected&code=a", "other:8765").is_none());
+        assert!(run("/?state=expected&code=a", &untrusted_host).is_none());
         assert!(matches!(
-            run("/?state=expected&error=access_denied", "localhost:8765"),
+            run("/?state=expected&error=access_denied", &host),
             Some(Err(Error::Cancelled))
         ));
     }

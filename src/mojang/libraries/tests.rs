@@ -6,7 +6,11 @@ const WINDOWS: Platform = Platform { os: "windows" };
 const HASH: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
 
 fn file(path: &str) -> Value {
-    json!({"path": path, "url": format!("https://libraries.minecraft.net/{path}"), "size": 3, "sha1": HASH})
+    let origin = reqwest::Url::parse(env::get("AVERION_TEST_LIBRARY_URL"))
+        .unwrap()
+        .origin()
+        .ascii_serialization();
+    json!({"path": path, "url": format!("{origin}/{path}"), "size": 3, "sha1": HASH})
 }
 
 #[test]
@@ -203,7 +207,7 @@ fn fails_closed_on_required_missing_or_unsafe_artifacts() {
         json!({"name":"com.example:legacy:1", "natives":{"linux":"natives-linux"}}),
         json!({"name":"com.example:legacy:1","downloads":{"artifact": file("../outside.jar")}}),
         json!({"name":"com.example:legacy:1","downloads":{"artifact": file("a/NUL.jar")}}),
-        json!({"name":"com.example:legacy:1","downloads":{"artifact":{"path":"x/a.jar","url":"https://untrusted.invalid/x/a.jar","size":1,"sha1":HASH}}}),
+        json!({"name":"com.example:legacy:1","downloads":{"artifact":{"path":"x/a.jar","url":env::get("AVERION_TEST_LIBRARY_UNTRUSTED_URL"),"size":1,"sha1":HASH}}}),
     ] {
         assert!(
             resolve(

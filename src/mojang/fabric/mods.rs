@@ -3,10 +3,9 @@
 mod metadata;
 
 use super::{Error, Hash, Install, Jar, ManagedMod, loader};
-use crate::api::{
-    Https, cache as api_cache,
-    github::{self, AVERION_CLIENT_ASSETS_URL as ASSETS},
-    modrinth,
+use crate::{
+    api::{Https, cache as api_cache, github, modrinth},
+    config::env,
 };
 use metadata::{Mod, ModSet, Versions, matches};
 use reqwest::Url;
@@ -18,13 +17,13 @@ const MAX_API_CANDIDATES: usize = 64;
 const MODRINTH_CACHE_AGE: Duration = Duration::from_secs(60 * 60);
 const GITHUB_CACHE_AGE: Duration = Duration::from_secs(15 * 60);
 
-// Alternative source once https://modrinth.com/project/averion-client/ is
-// approved, the startup check can swap the GitHub call below for a Modrinth
-// query and keep everything else unchanged:
+// Alternative source once the Modrinth project page is approved, the startup
+// check can swap the GitHub call below for a Modrinth query (URLs come from
+// .env, see AVERION_MODRINTH_API_URL) and keep everything else unchanged:
 //
 //     let mut url = trusted_url(
-//         "https://api.modrinth.com/v2/project/averion-client/version",
-//         &["api.modrinth.com"],
+//         &format!("{}v2/project/averion-client/version", env::get("AVERION_MODRINTH_API_URL")),
+//         &[env::host("AVERION_MODRINTH_API_URL")],
 //     )?;
 //     let versions: Vec<Version> = install.json(url, 4 * 1024 * 1024).await?;
 //     let newest = versions.iter().max_by(|a, b| a.date_published.cmp(&b.date_published))?;
@@ -277,7 +276,7 @@ fn client_asset(release: &Release, asset: &Asset, expected: &str) -> Result<(Jar
     }
     let url = github::trusted_asset_url(&asset.browser_download_url)
         .ok_or(Error::Invalid("untrusted download URL"))?;
-    if url.as_str() != format!("{ASSETS}/{tag}/{expected}") {
+    if url.as_str() != format!("{}/{tag}/{expected}", env::get("AVERION_GITHUB_ASSETS_URL")) {
         return Err(Error::Invalid("Averion Client release asset source"));
     }
     let digest = asset
@@ -497,7 +496,10 @@ mod tests {
             name: "averion-client-1.20.jar".into(),
             size: 100,
             digest: Some(format!("sha256:{}", "a".repeat(64))),
-            browser_download_url: format!("{ASSETS}/0.1.0/averion-client-1.20.jar"),
+            browser_download_url: format!(
+                "{}/0.1.0/averion-client-1.20.jar",
+                env::get("AVERION_GITHUB_ASSETS_URL")
+            ),
         };
         assert!(client_asset(&release, &asset, "averion-client-1.20.jar").is_ok());
         assert!(client_asset(&release, &asset, "averion-client-1.20.1.jar").is_err());

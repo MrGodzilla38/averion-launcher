@@ -2,6 +2,7 @@ mod account;
 mod api;
 mod app;
 mod catalog;
+mod config;
 #[cfg(target_os = "linux")]
 mod desktop_entry;
 pub mod download;
@@ -46,6 +47,12 @@ fn window_settings() -> iced::window::Settings {
 }
 
 pub fn run() -> iced::Result {
+    // Fail before the window opens with a readable message instead of a
+    // panic on first URL access.
+    if let Err(message) = config::env::load() {
+        eprintln!("{message}");
+        std::process::exit(1);
+    }
     #[cfg(target_os = "linux")]
     desktop_entry::install();
     iced::application(Launcher::boot, Launcher::update, Launcher::view)

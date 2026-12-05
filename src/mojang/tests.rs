@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    api::mojang::MANIFEST_URL,
+    config::env,
     download::{self, Failure, Stage},
 };
 use futures::{executor::block_on, future};
@@ -19,24 +19,24 @@ fn version_json() -> Value {
         "type": "release",
         "javaVersion": {"component":"java-runtime-gamma","majorVersion":17},
         "downloads": {"client": {
-            "sha1": HASH, "size": 3, "url": "https://piston-data.mojang.com/client.jar"
+            "sha1": HASH, "size": 3, "url": env::get("AVERION_TEST_CLIENT_URL")
         }},
         "libraries": [{
             "name": "com.example:fixture:1",
             "downloads": {"artifact": {
                 "sha1": HASH, "size": 3, "path": "com/example/fixture/1/fixture-1.jar",
-                "url": "https://libraries.minecraft.net/com/example/fixture/1/fixture-1.jar"
+                "url": env::get("AVERION_TEST_LIBRARY_URL")
             }}
         }],
         "assetIndex": {
-            "id": "5", "sha1": HASH, "size": 3, "url": "https://piston-meta.mojang.com/index.json"
+            "id": "5", "sha1": HASH, "size": 3, "url": env::get("AVERION_TEST_INDEX_URL")
         },
     })
 }
 
 fn entry(id: &str, kind: &str, hash: &str) -> Value {
     json!({
-        "id": id, "type": kind, "sha1": hash, "url": "https://piston-meta.mojang.com/version.json"
+        "id": id, "type": kind, "sha1": hash, "url": env::get("AVERION_TEST_VERSION_URL")
     })
 }
 
@@ -76,18 +76,22 @@ fn manifest_uses_the_exact_selected_stable_release() {
 #[test]
 fn rejects_untrusted_urls_and_unsafe_ids() {
     for url in [
-        "http://piston-meta.mojang.com/version.json",
-        "https://piston-meta.mojang.com.evil.invalid/version.json",
-        "https://piston-meta.mojang.com@evil.invalid/version.json",
-        "https://user:secret@piston-meta.mojang.com/version.json",
-        "https://piston-meta.mojang.com:8443/version.json",
-        "https://piston-meta.mojang.com/version.json?foo=bar",
-        "https://piston-meta.mojang.com/version.json#fragment",
+        env::get("AVERION_TEST_INSECURE_URL"),
+        env::get("AVERION_TEST_URL_SUBDOMAIN"),
+        env::get("AVERION_TEST_URL_USERINFO"),
+        env::get("AVERION_TEST_URL_PASSWORD"),
+        env::get("AVERION_TEST_URL_PORT"),
+        env::get("AVERION_TEST_URL_QUERY"),
+        env::get("AVERION_TEST_URL_FRAGMENT"),
     ] {
-        assert!(trusted_url(url, METADATA_HOSTS).is_err(), "{url}");
+        assert!(
+            trusted_url(url, env::list("AVERION_METADATA_HOSTS")).is_err(),
+            "{url}"
+        );
     }
-    assert!(trusted_url(MANIFEST_URL, METADATA_HOSTS).is_ok());
-    assert!(trusted_url(MANIFEST_URL, CLIENT_HOSTS).is_err());
+    let manifest = env::get("AVERION_VERSION_MANIFEST_URL");
+    assert!(trusted_url(manifest, env::list("AVERION_METADATA_HOSTS")).is_ok());
+    assert!(trusted_url(manifest, env::list("AVERION_CLIENT_HOSTS")).is_err());
     for id in [
         "", "../1.20", "1..20", "5\\0", "5:", "CON", "5.", "/5", "５",
     ] {
@@ -115,12 +119,12 @@ fn verifies_metadata_digest_and_validates_required_artifact_fields() {
         ("/downloads/client/size", Value::Null),
         (
             "/downloads/client/url",
-            json!("https://other.invalid/client.jar"),
+            json!(env::get("AVERION_TEST_UNTRUSTED_URL")),
         ),
         ("/assetIndex/id", json!("../escape")),
         (
             "/assetIndex/url",
-            json!("http://piston-meta.mojang.com/index.json"),
+            json!(env::get("AVERION_TEST_INSECURE_INDEX_URL")),
         ),
     ] {
         let mut document = valid.clone();

@@ -4,16 +4,12 @@
 //! missing application id or a broken connection is silently ignored. All
 //! socket I/O happens on one worker thread, so presence never delays the UI.
 
+use crate::config::env;
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient, activity};
 use std::{
     sync::mpsc::{self, Receiver, Sender},
     thread::JoinHandle,
 };
-
-/// Discord Application (client) ID, resolved like the Microsoft sign-in
-/// client ID: a runtime value wins over the build-time default. Without it
-/// the launcher never connects to Discord.
-const CLIENT_ID_ENV: &str = "AVERION_DISCORD_CLIENT_ID";
 
 /// What the launcher currently presents on Discord.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,8 +73,10 @@ impl Drop for Presence {
 }
 
 fn client_id() -> Option<String> {
-    std::env::var(CLIENT_ID_ENV)
-        .ok()
+    // Resolved like the Microsoft sign-in client ID: the process environment
+    // wins over `.env`, `.env` over the build-time default. Without an ID the
+    // launcher never connects to Discord.
+    env::client_id(env::DISCORD_CLIENT_ID)
         .or_else(|| option_env!("AVERION_DISCORD_CLIENT_ID").map(str::to_owned))
         .filter(|id| !id.is_empty())
 }
@@ -175,10 +173,10 @@ mod tests {
         // The crate only locates Discord through these variables, and no other
         // test or module in this process reads them.
         let previous_xdg = std::env::var_os("XDG_RUNTIME_DIR");
-        let previous_id = std::env::var_os(CLIENT_ID_ENV);
+        let previous_id = std::env::var_os(env::DISCORD_CLIENT_ID);
         unsafe {
             std::env::set_var("XDG_RUNTIME_DIR", base.path());
-            std::env::set_var(CLIENT_ID_ENV, "123456789012345678");
+            std::env::set_var(env::DISCORD_CLIENT_ID, "123456789012345678");
         }
 
         let mut presence = Presence::default();
@@ -227,8 +225,8 @@ mod tests {
                 None => std::env::remove_var("XDG_RUNTIME_DIR"),
             }
             match previous_id {
-                Some(value) => std::env::set_var(CLIENT_ID_ENV, value),
-                None => std::env::remove_var(CLIENT_ID_ENV),
+                Some(value) => std::env::set_var(env::DISCORD_CLIENT_ID, value),
+                None => std::env::remove_var(env::DISCORD_CLIENT_ID),
             }
         }
     }

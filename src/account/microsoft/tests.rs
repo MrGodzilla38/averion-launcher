@@ -11,7 +11,6 @@ use zeroize::Zeroizing;
 const CLIENT: &str = "11111111-2222-3333-4444-555555555555";
 const UUID: &str = "12345678-1234-4abc-abcd-123456789abc";
 const OAUTH: &str = r#"{"access_token":"mock-ms-access","refresh_token":"mock-rotated-refresh","token_type":"Bearer","expires_in":3600}"#;
-const DEVICE_CODE: &str = r#"{"device_code":"mock-device-code","user_code":"ABCD-1234","verification_uri":"https://microsoft.com/link","expires_in":900,"interval":1}"#;
 const XBOX: &str =
     r#"{"Token":"mock-xbox","DisplayClaims":{"xui":[{"uhs":"1234567890123456","xid":"4567"}]}}"#;
 const XSTS: &str = r#"{"Token":"mock-xsts","DisplayClaims":{"xui":[{"uhs":"1234567890123456"}]}}"#;
@@ -19,6 +18,33 @@ const GAME: &str =
     r#"{"access_token":"mock-minecraft-access","token_type":"Bearer","expires_in":86400}"#;
 const ENTITLEMENTS: &str = r#"{"items":[{"name":"product_minecraft"}]}"#;
 const PROFILE: &str = r#"{"name":"ExamplePlayer","id":"1234567812344abcabcd123456789abc"}"#;
+
+fn device_code_body() -> String {
+    format!(
+        r#"{{"device_code":"mock-device-code","user_code":"ABCD-1234","verification_uri":"{}","expires_in":900,"interval":1}}"#,
+        env::get("AVERION_TEST_VERIFICATION_URI")
+    )
+}
+
+/// The loopback redirect the sign-in flow registers, with the test port.
+fn redirect_uri(port: &str) -> String {
+    env::get("AVERION_MS_CALLBACK_URL").replace("{port}", port)
+}
+
+/// Percent-encodes a value the way `application/x-www-form-urlencoded` does,
+/// so assertions can build the expected wire form from .env values.
+fn form_encode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+                (byte as char).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
+}
 
 #[test]
 fn sign_in_configuration_distinguishes_missing_and_invalid_ids() {
@@ -41,16 +67,16 @@ fn sign_in_configuration_distinguishes_missing_and_invalid_ids() {
 
 struct Step {
     start: &'static str,
-    contains: &'static [&'static str],
+    contains: Vec<&'static str>,
     status: &'static str,
     body: &'static str,
 }
 
 impl Step {
-    fn ok(start: &'static str, contains: &'static [&'static str], body: &'static str) -> Self {
+    fn ok(start: &'static str, expected: &[&'static str], body: &'static str) -> Self {
         Self {
             start,
-            contains,
+            contains: expected.to_vec(),
             status: "200 OK",
             body,
         }
@@ -64,13 +90,17 @@ fn game_steps() -> Vec<Step> {
             &[
                 "x-xbl-contract-version: 1",
                 "d=mock-ms-access",
-                "http://auth.xboxlive.com",
+                env::get("AVERION_MS_XBOX_RELYING_PARTY"),
             ],
             XBOX,
         ),
         Step::ok(
             "POST /xsts",
-            &["mock-xbox", "RETAIL", "rp://api.minecraftservices.com/"],
+            &[
+                "mock-xbox",
+                "RETAIL",
+                env::get("AVERION_MS_MC_RELYING_PARTY"),
+            ],
             XSTS,
         ),
         Step::ok(
@@ -93,7 +123,11 @@ fn game_steps() -> Vec<Step> {
 
 async fn services(steps: Vec<Step>) -> (Services, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
+    let base = format!(
+        "{}:{}",
+        env::get("AVERION_TEST_SERVER_URL"),
+        listener.local_addr().unwrap().port()
+    );
     let task = tokio::spawn(async move {
         for step in steps {
             let (mut stream, _) = listener.accept().await.unwrap();
@@ -172,6 +206,7 @@ fn run(test: impl std::future::Future<Output = ()>) {
 #[test]
 fn exchanges_pkce_code_checks_ownership_and_builds_authenticated_launch_session() {
     run(async {
+        let redirect = redirect_uri("8765");
         let mut steps = vec![Step::ok(
             "POST /token",
             &[
@@ -180,7 +215,7 @@ fn exchanges_pkce_code_checks_ownership_and_builds_authenticated_launch_session(
                 "grant_type=authorization_code",
                 "code=mock-code",
                 "code_verifier=mock-verifier",
-                "redirect_uri=http%3A%2F%2Flocalhost%3A8765%2F",
+                Box::leak(format!("redirect_uri={}", form_encode(&redirect)).into_boxed_str()),
             ],
             OAUTH,
         )];
@@ -193,7 +228,7 @@ fn exchanges_pkce_code_checks_ownership_and_builds_authenticated_launch_session(
                     ("grant_type", "authorization_code"),
                     ("code", "mock-code"),
                     ("code_verifier", "mock-verifier"),
-                    ("redirect_uri", "http://localhost:8765/"),
+                    ("redirect_uri", &redirect),
                 ],
             )
             .await
@@ -233,13 +268,13 @@ fn xbox_retries_without_prefix_and_with_t_prefix_on_unauthorized() {
         let mut steps = vec![
             Step {
                 start: "POST /xbox",
-                contains: &[r#""RpsTicket":"d=mock-ms-access""#],
+                contains: vec![r#""RpsTicket":"d=mock-ms-access""#],
                 status: "401 Unauthorized",
                 body: "{}",
             },
             Step {
                 start: "POST /xbox",
-                contains: &[r#""RpsTicket":"mock-ms-access""#],
+                contains: vec![r#""RpsTicket":"mock-ms-access""#],
                 status: "401 Unauthorized",
                 body: "{}",
             },
@@ -266,11 +301,11 @@ fn device_code_flow_polls_pending_and_completes_xbox_minecraft_verification() {
                     "client_id=11111111-2222-3333-4444-555555555555",
                     "scope=XboxLive.signin+offline_access",
                 ],
-                DEVICE_CODE,
+                Box::leak(device_code_body().into_boxed_str()),
             ),
             Step {
                 start: "POST /token",
-                contains: &[
+                contains: vec![
                     "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code",
                     "device_code=mock-device-code",
                 ],
@@ -293,7 +328,10 @@ fn device_code_flow_polls_pending_and_completes_xbox_minecraft_verification() {
             .unwrap();
         let prompt = seen_prompt.unwrap();
         assert_eq!(prompt.user_code, "ABCD-1234");
-        assert_eq!(prompt.verification_uri, "https://microsoft.com/link");
+        assert_eq!(
+            prompt.verification_uri,
+            env::get("AVERION_TEST_VERIFICATION_URI")
+        );
         let verified = services.verify(&tokens.access_token, |_| {}).await.unwrap();
         assert_eq!(verified.account.name(), "ExamplePlayer");
         server.await.unwrap();
@@ -302,8 +340,9 @@ fn device_code_flow_polls_pending_and_completes_xbox_minecraft_verification() {
 
 #[test]
 fn live_code_extraction_handles_redirect_urls_queries_and_raw_codes() {
+    let redirect = env::get("AVERION_MS_LIVE_REDIRECT_URI");
     assert_eq!(
-        extract_live_code("https://login.live.com/oauth20_desktop.srf?code=M.C524_TEST&lc=1033")
+        extract_live_code(&format!("{redirect}?code=M.C524_TEST&lc=1033"))
             .unwrap()
             .as_str(),
         "M.C524_TEST"
@@ -319,8 +358,7 @@ fn live_code_extraction_handles_redirect_urls_queries_and_raw_codes() {
         "raw.live.code-1"
     );
     assert_eq!(
-        extract_live_code("https://login.live.com/oauth20_desktop.srf?error=access_denied")
-            .unwrap_err(),
+        extract_live_code(&format!("{redirect}?error=access_denied")).unwrap_err(),
         Error::Cancelled
     );
     assert_eq!(extract_live_code("   ").unwrap_err(), Error::Authorization);
@@ -329,11 +367,12 @@ fn live_code_extraction_handles_redirect_urls_queries_and_raw_codes() {
 #[test]
 fn live_flow_exchanges_code_and_refreshes_session_without_custom_client_id() {
     run(async {
+        let redirect = env::get("AVERION_MS_LIVE_REDIRECT_URI");
         let mut steps = vec![Step::ok(
             "POST /live-token",
             &[
                 "client_id=00000000402b5328",
-                "redirect_uri=https%3A%2F%2Flogin.live.com%2Foauth20_desktop.srf",
+                Box::leak(format!("redirect_uri={}", form_encode(redirect)).into_boxed_str()),
                 "grant_type=authorization_code",
                 "code=live-code-1",
             ],
@@ -413,7 +452,7 @@ fn rejects_bedrock_only_entitlement_and_reports_missing_or_invalid_profile() {
                 4,
                 Step {
                     start: "GET /profile",
-                    contains: &[],
+                    contains: vec![],
                     status: "404 Not Found",
                     body: "{}",
                 },
@@ -432,7 +471,7 @@ fn rejects_bedrock_only_entitlement_and_reports_missing_or_invalid_profile() {
                 1,
                 Step {
                     start: "POST /xsts",
-                    contains: &[],
+                    contains: vec![],
                     status: "401 Unauthorized",
                     body: r#"{"XErr":2148916238}"#,
                 },
@@ -442,7 +481,7 @@ fn rejects_bedrock_only_entitlement_and_reports_missing_or_invalid_profile() {
                 2,
                 Step {
                     start: "POST /minecraft",
-                    contains: &[],
+                    contains: vec![],
                     status: "403 Forbidden",
                     body: "{}",
                 },
@@ -481,7 +520,7 @@ fn expired_tokens_revoked_credentials_and_network_errors_fail_closed() {
     run(async {
         let (services, server) = services(vec![Step {
             start: "POST /token",
-            contains: &["grant_type=refresh_token"],
+            contains: vec!["grant_type=refresh_token"],
             status: "400 Bad Request",
             body: r#"{"error":"invalid_grant","error_description":"must not be in a diagnostic"}"#,
         }])

@@ -14,7 +14,7 @@ fn sha1(bytes: &[u8]) -> [u8; 20] {
 }
 
 fn payload(bytes: &[u8]) -> Value {
-    json!({"sha1": hex_sha1(&sha1(bytes)), "size": bytes.len(), "url": "https://piston-data.mojang.com/runtime-fixture"})
+    json!({"sha1": hex_sha1(&sha1(bytes)), "size": bytes.len(), "url": env::get("AVERION_TEST_RUNTIME_URL")})
 }
 
 fn fixture(platform: &str) -> Value {

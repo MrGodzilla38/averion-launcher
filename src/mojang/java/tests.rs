@@ -14,9 +14,13 @@ fn requirement(major: u16, component: &str) -> Requirement {
 fn selects_the_official_component_for_the_requested_platform_and_major() {
     let hash = "a9993e364706816aba3e25717850c26c9cd0d89d";
     let release = |progress, version, suffix| {
+        let origin = reqwest::Url::parse(env::get("AVERION_VERSION_MANIFEST_URL"))
+            .unwrap()
+            .origin()
+            .ascii_serialization();
         json!({
             "availability": {"progress": progress},
-            "manifest": {"sha1": hash, "size": 200, "url": format!("https://piston-meta.mojang.com/{suffix}")},
+            "manifest": {"sha1": hash, "size": 200, "url": format!("{origin}/{suffix}")},
             "version": {"name": version},
         })
     };

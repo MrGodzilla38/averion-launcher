@@ -181,7 +181,7 @@ pub(super) async fn install(
     let mut libraries = Vec::new();
     let mut published = BTreeSet::new();
     for item in &profile.libraries {
-        if item.url != fabric_api::MAVEN_URL {
+        if item.url != crate::config::env::get("AVERION_FABRIC_MAVEN_URL") {
             return Err(Error::Invalid("Fabric Maven repository"));
         }
         let url = fabric_api::library_url(&item.url, &maven_path(&item.name)?)

@@ -235,8 +235,11 @@ fn skin_texture(bytes: &[u8], expected_id: &str) -> Result<(Url, [u8; 32], bool)
 
     let skin = textures.textures.skin.ok_or(Error::Missing)?;
     let source = Url::parse(&skin.url).map_err(|_| Error::Unavailable)?;
+    let trusted_host = Url::parse(crate::config::env::get("AVERION_SKIN_TEXTURE_URL"))
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned));
     if !matches!(source.scheme(), "http" | "https")
-        || source.host_str() != Some(mojang_api::TEXTURE_HOST)
+        || trusted_host.as_deref() != source.host_str()
         || source.port().is_some()
         || !source.username().is_empty()
         || source.password().is_some()
@@ -320,34 +323,50 @@ mod tests {
 
     #[test]
     fn uses_only_the_selected_players_mojang_texture() {
-        let texture = |host| {
+        let base = crate::config::env::get("AVERION_SKIN_TEXTURE_URL");
+        let host = reqwest::Url::parse(base)
+            .unwrap()
+            .host_str()
+            .unwrap()
+            .to_owned();
+        let untrusted_host = crate::config::env::get("AVERION_TEST_UNTRUSTED_HOST");
+        // The profile may reference the texture over plain HTTP; the launcher
+        // must still rebuild the trusted HTTPS URL from .env.
+        let texture = |url: String| {
             serde_json::json!({
                 "SKIN": {
-                    "url": format!("http://{host}/texture/{HASH}"),
+                    "url": url,
                     "metadata": { "model": "slim" }
                 }
             })
         };
-        let (url, digest, slim) =
-            skin_texture(&profile(ID, texture("textures.minecraft.net")), ID).unwrap();
-        assert_eq!(
-            url.as_str(),
-            format!("https://textures.minecraft.net/texture/{HASH}")
-        );
+        let http_url = http_url_rebuilt(base, HASH);
+        let (url, digest, slim) = skin_texture(&profile(ID, texture(http_url)), ID).unwrap();
+        assert_eq!(url.as_str(), format!("{}{HASH}", base));
         assert_eq!(&digest[..3], &[0x7f, 0xd9, 0xba]);
         assert!(slim);
         assert_eq!(
-            skin_texture(&profile(ID, texture("example.org")), ID),
+            skin_texture(
+                &profile(
+                    ID,
+                    texture(format!("{}{HASH}", base.replacen(&host, untrusted_host, 1)))
+                ),
+                ID
+            ),
             Err(Error::Unavailable)
         );
         assert_eq!(
-            skin_texture(&profile("other", texture("textures.minecraft.net")), ID),
+            skin_texture(&profile("other", texture(http_url_rebuilt(base, HASH))), ID),
             Err(Error::Unavailable)
         );
         assert_eq!(
             skin_texture(&profile(ID, serde_json::json!({})), ID),
             Err(Error::Missing)
         );
+    }
+
+    fn http_url_rebuilt(base: &str, hash: &str) -> String {
+        format!("{}{hash}", base.replacen("https", "http", 1))
     }
 
     #[test]

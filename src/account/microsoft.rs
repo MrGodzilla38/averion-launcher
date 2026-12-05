@@ -6,10 +6,10 @@ use super::{
 };
 use crate::{
     api::microsoft::{
-        AUTHORIZE_URL, ApiError, ApiStage, DeviceCodePoll, LIVE_AUTHORIZE_URL, LIVE_CLIENT_ID,
-        LIVE_REDIRECT_URI, LIVE_SCOPE, MicrosoftApi, OAUTH_SCOPE, OAuthTokens, Secret, UserClaim,
-        XboxToken, valid_token,
+        ApiError, ApiStage, DeviceCodePoll, LIVE_CLIENT_ID, LIVE_SCOPE, MicrosoftApi, OAUTH_SCOPE,
+        OAuthTokens, Secret, UserClaim, XboxToken, valid_token,
     },
+    config::env,
     download::Cancellation,
     game_directory::GameDirectory,
 };
@@ -22,7 +22,6 @@ use zeroize::Zeroizing;
 
 pub(crate) use browser::open_url;
 
-const CLIENT_ID_ENV: &str = "AVERION_MICROSOFT_CLIENT_ID";
 const LIVE_REFRESH_PREFIX: &str = "live:";
 const EXPIRY_MARGIN: Duration = Duration::from_secs(30);
 const MIN_POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -162,7 +161,8 @@ impl fmt::Display for Error {
                 };
                 write!(
                     f,
-                    "{problem} Set AVERION_MICROSOFT_CLIENT_ID to the ID of a Microsoft Entra desktop app registered for personal Microsoft accounts, with the http://localhost redirect URI and Minecraft Java Game Service API approval. Then restart Averion. See README for setup."
+                    "{problem} Set AVERION_MICROSOFT_CLIENT_ID to the ID of a Microsoft Entra desktop app registered for personal Microsoft accounts, with the {} redirect URI and Minecraft Java Game Service API approval. Then restart Averion. See README for setup.",
+                    callback_origin()
                 )
             }
             Self::Random => f.write_str("Could not generate secure Microsoft sign-in values."),
@@ -172,8 +172,10 @@ impl fmt::Display for Error {
             Self::BrowserCallback => f.write_str(
                 "Could not open or use the local Microsoft sign-in callback. Check that localhost is available and try again.",
             ),
-            Self::CallbackTimeout => f.write_str(
-                "Averion did not receive the Microsoft sign-in callback. Check the browser for errors and confirm that http://localhost is registered as a desktop redirect URI, then try again.",
+            Self::CallbackTimeout => write!(
+                f,
+                "Averion did not receive the Microsoft sign-in callback. Check the browser for errors and confirm that {} is registered as a desktop redirect URI, then try again.",
+                callback_origin()
             ),
             Self::DeviceCodeExpired => {
                 f.write_str("The Microsoft device code expired before sign-in completed. Try again.")
@@ -229,12 +231,20 @@ impl fmt::Display for Error {
     }
 }
 
+/// The registered redirect origin, e.g. the part of the callback template
+/// before the `{port}` placeholder.
+fn callback_origin() -> &'static str {
+    let template = env::get("AVERION_MS_CALLBACK_URL");
+    template.split('{').next().unwrap_or(template)
+}
+
 pub(crate) fn live_authorize_url() -> String {
-    let mut url = Url::parse(LIVE_AUTHORIZE_URL).expect("valid live authorization URL");
+    let mut url = Url::parse(env::get("AVERION_MS_LIVE_AUTHORIZE_URL"))
+        .expect("valid live authorization URL");
     url.query_pairs_mut().extend_pairs([
         ("client_id", LIVE_CLIENT_ID),
         ("response_type", "code"),
-        ("redirect_uri", LIVE_REDIRECT_URI),
+        ("redirect_uri", env::get("AVERION_MS_LIVE_REDIRECT_URI")),
         ("scope", LIVE_SCOPE),
         ("prompt", "select_account"),
     ]);
@@ -246,11 +256,15 @@ pub(crate) fn extract_live_code(input: &str) -> Result<Zeroizing<String>, Error>
     if trimmed.is_empty() {
         return Err(Error::Authorization);
     }
-    let parsed = if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+    let parsed = if trimmed.contains("://") {
         Url::parse(trimmed).ok()
     } else if trimmed.starts_with('?') || trimmed.contains("code=") || trimmed.contains("error=") {
         let query = trimmed.strip_prefix('?').unwrap_or(trimmed);
-        Url::parse(&format!("{LIVE_REDIRECT_URI}?{query}")).ok()
+        Url::parse(&format!(
+            "{}?{query}",
+            env::get("AVERION_MS_LIVE_REDIRECT_URI")
+        ))
+        .ok()
     } else {
         None
     };
@@ -287,9 +301,16 @@ pub(crate) fn extract_live_code(input: &str) -> Result<Zeroizing<String>, Error>
 }
 
 pub(crate) fn client_id() -> Result<String, Error> {
-    let runtime = std::env::var_os(CLIENT_ID_ENV);
+    let runtime = std::env::var_os(env::MICROSOFT_CLIENT_ID);
+    // The process environment wins over `.env`, `.env` over the build-time
+    // default, matching the documented precedence.
+    let from_file = runtime
+        .is_none()
+        .then(|| env::optional(env::MICROSOFT_CLIENT_ID))
+        .flatten()
+        .map(std::ffi::OsStr::new);
     resolve_client_id(
-        runtime.as_deref(),
+        runtime.as_deref().or(from_file),
         option_env!("AVERION_MICROSOFT_CLIENT_ID"),
     )
 }

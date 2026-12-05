@@ -20,10 +20,8 @@ pub(crate) use libraries::Platform;
 pub(crate) use record::Record;
 
 use crate::{
-    api::{
-        self, Https, client as http,
-        mojang::{CLIENT_HOSTS, METADATA_HOSTS},
-    },
+    api::{self, Https, client as http},
+    config::env,
     download::{
         self, ArtifactStatus, Cancellation, Checksum, Download, ExistingFile, Failure, Progress,
         Reporter, Stage,
@@ -431,7 +429,7 @@ impl Mojang {
                 Ok((
                     parse_sha1(&release.sha1)?,
                     release.sha1.to_ascii_lowercase(),
-                    trusted_url(&release.url, METADATA_HOSTS)?,
+                    trusted_url(&release.url, env::list("AVERION_METADATA_HOSTS"))?,
                 ))
             },
             self.https.metadata(url, MANIFEST_LIMIT),
@@ -525,9 +523,12 @@ impl Version {
         let value = parse_version_json(bytes, selected, sha1)?;
         let logging = value.logging.map(logging_spec).transpose()?;
         Ok(Self {
-            client: Artifact::validate(value.downloads.client, CLIENT_HOSTS)?,
+            client: Artifact::validate(value.downloads.client, env::list("AVERION_CLIENT_HOSTS"))?,
             index_id: value.asset_index.id,
-            index: Artifact::validate(value.asset_index.artifact, METADATA_HOSTS)?,
+            index: Artifact::validate(
+                value.asset_index.artifact,
+                env::list("AVERION_METADATA_HOSTS"),
+            )?,
             libraries: value.libraries,
             java_version: value.java_version,
             logging,
@@ -631,7 +632,7 @@ fn validate_logging(logging: &Logging) -> Result<(), Error> {
         return Err(Error::Invalid("logging configuration file"));
     }
     parse_sha1(&file.sha1)?;
-    trusted_url(&file.url, CLIENT_HOSTS)?;
+    trusted_url(&file.url, env::list("AVERION_CLIENT_HOSTS"))?;
     Ok(())
 }
 
@@ -643,7 +644,7 @@ fn logging_spec(logging: Logging) -> Result<LoggingSpec, Error> {
         artifact: Artifact {
             sha1: parse_sha1(&file.sha1)?,
             size: file.size,
-            url: trusted_url(&file.url, CLIENT_HOSTS)?,
+            url: trusted_url(&file.url, env::list("AVERION_CLIENT_HOSTS"))?,
         },
     })
 }

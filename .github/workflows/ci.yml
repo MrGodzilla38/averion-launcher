@@ -15,6 +15,10 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # .env is gitignored and required by every test, so CI seeds it from the template.
+      - name: Create .env
+        shell: bash
+        run: cp .env.example .env
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |

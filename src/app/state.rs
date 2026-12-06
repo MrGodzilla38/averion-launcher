@@ -39,6 +39,10 @@ pub struct State {
     pub account_status: String,
     pub mods_status: String,
     pub account_busy: bool,
+    /// The single Create account menu: Microsoft sign-in and offline profiles.
+    pub account_menu_open: bool,
+    /// The offline username form revealed by the Create account menu.
+    pub offline_form_open: bool,
     pub sign_in_cancellable: bool,
     pub device_code: Option<crate::account::microsoft::DeviceCodeInfo>,
     pub live_sign_in_open: bool,
@@ -76,6 +80,8 @@ impl Default for State {
             account_status: String::new(),
             mods_status: String::new(),
             account_busy: false,
+            account_menu_open: false,
+            offline_form_open: false,
             sign_in_cancellable: false,
             device_code: None,
             live_sign_in_open: false,
@@ -119,6 +125,45 @@ impl State {
                 .chain(patches(cover).map(|(i, _)| Control::Version(i)))
                 .collect();
         }
+        // The Create account menu is modal, so focus stays inside it until it
+        // closes, mirroring the version family popup.
+        if self.account_menu_open {
+            let mut menu = Vec::with_capacity(4);
+            if MICROSOFT_SIGN_IN_ENABLED {
+                menu.push(Control::MicrosoftSignIn);
+                if self.microsoft_client_id.is_ok() {
+                    menu.push(Control::MicrosoftDeviceSignIn);
+                }
+            }
+            menu.push(Control::OfflineProfile);
+            menu.push(Control::CloseAccountMenu);
+            return menu;
+        }
+        // Each detail dialog owns the Tab cycle while it is open, the same way
+        // the menu and the version family popup do.
+        if self.offline_form_open {
+            let mut form = Vec::with_capacity(3);
+            if self.home_action_enabled() {
+                form.extend([Control::OfflineName, Control::SaveOffline]);
+            }
+            form.push(Control::CloseOfflineForm);
+            return form;
+        }
+        if self.device_code.is_some() {
+            return vec![
+                Control::OpenDeviceVerification,
+                Control::CopyDeviceCode,
+                Control::CancelMicrosoftSignIn,
+            ];
+        }
+        if self.live_sign_in_open {
+            return vec![
+                Control::OpenLiveSignIn,
+                Control::LiveRedirectInput,
+                Control::CompleteLiveSignIn,
+                Control::CancelLiveSignIn,
+            ];
+        }
         let mut order = Vec::with_capacity(18);
         order.extend(Page::NAVIGATION.map(Control::Nav));
         match self.page {
@@ -142,45 +187,15 @@ impl State {
                 }
             }
             Page::Settings => order.extend([Control::Motion, Control::Presence]),
+            // The browser sign-in has no dialog, so the page keeps its own
+            // cancel button in the tab order while it runs.
             Page::Accounts if self.sign_in_cancellable => {
-                if self.device_code.is_some() {
-                    order.push(Control::OpenDeviceVerification);
-                    order.push(Control::CopyDeviceCode);
-                }
                 order.push(Control::CancelMicrosoftSignIn);
             }
-            Page::Accounts if self.live_sign_in_open => {
-                order.extend([
-                    Control::OpenLiveSignIn,
-                    Control::LiveRedirectInput,
-                    Control::CompleteLiveSignIn,
-                    Control::CancelLiveSignIn,
-                ]);
-                if self.home_action_enabled() {
-                    for index in 0..self.accounts.entries.len() {
-                        if !self.accounts.is_active(index) {
-                            order.push(Control::SelectAccount(index));
-                        }
-                        order.push(Control::RemoveAccount(index));
-                    }
-                    order.extend([Control::OfflineName, Control::SaveOffline]);
-                }
-            }
             Page::Accounts => {
-                if MICROSOFT_SIGN_IN_ENABLED {
-                    order.push(Control::MicrosoftSignIn);
-                    if self.microsoft_client_id.is_ok() {
-                        order.push(Control::MicrosoftDeviceSignIn);
-                    }
-                }
+                order.push(Control::CreateAccount);
                 if self.home_action_enabled() {
-                    for index in 0..self.accounts.entries.len() {
-                        if !self.accounts.is_active(index) {
-                            order.push(Control::SelectAccount(index));
-                        }
-                        order.push(Control::RemoveAccount(index));
-                    }
-                    order.extend([Control::OfflineName, Control::SaveOffline]);
+                    self.push_account_tiles(&mut order);
                 }
             }
             _ => {}
@@ -191,6 +206,14 @@ impl State {
             Control::WindowClose,
         ]);
         order
+    }
+    fn push_account_tiles(&self, order: &mut Vec<Control>) {
+        for index in 0..self.accounts.entries.len() {
+            if !self.accounts.is_active(index) {
+                order.push(Control::SelectAccount(index));
+            }
+            order.push(Control::RemoveAccount(index));
+        }
     }
     pub fn cycle(&mut self, backwards: bool) {
         let order = self.tabs();
@@ -231,6 +254,9 @@ impl State {
     pub fn navigate(&mut self, page: Page) {
         self.page = page;
         self.version_family = None;
+        // Leaving Accounts dismisses its transient creation UI.
+        self.account_menu_open = false;
+        self.offline_form_open = false;
         self.focus = self.resting_focus();
     }
     pub fn press(&mut self, control: Control) {
@@ -289,6 +315,10 @@ impl State {
             | Control::DownloadAction
             | Control::OfflineName
             | Control::SaveOffline
+            | Control::CreateAccount
+            | Control::CloseAccountMenu
+            | Control::OfflineProfile
+            | Control::CloseOfflineForm
             | Control::MicrosoftSignIn
             | Control::MicrosoftDeviceSignIn
             | Control::OpenDeviceVerification

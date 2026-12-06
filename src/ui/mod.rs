@@ -218,7 +218,14 @@ fn header(state: &State) -> View {
     ]
     .spacing(4)
     .align_y(Alignment::Center);
-    let content = row![Space::new().width(Fill), controls]
+    // The Accounts page keeps its page name in the title bar, since the page
+    // body no longer carries a heading of its own.
+    let leading: View = if state.page == Page::Accounts {
+        bold("Profile", 20).into()
+    } else {
+        Space::new().into()
+    };
+    let content = row![leading, Space::new().width(Fill), controls]
         .spacing(8)
         .align_y(Alignment::Center)
         .height(Fill)
@@ -278,6 +285,22 @@ pub fn shell(state: &State, arrival: f32, hero: Option<image::Handle>) -> View {
     let mut layers = stack![main];
     if let Some(family) = state.version_family {
         layers = layers.push(pages::version_popup(state, family));
+    }
+    if state.account_menu_open {
+        layers = layers.push(profile::account_menu(state));
+    }
+    // The creation detail flows each open as a centred dialog over the page,
+    // in the order the menu can start them.
+    if state.page == Page::Accounts {
+        if state.offline_form_open {
+            layers = layers.push(profile::offline_popup(state));
+        }
+        if let Some(device) = &state.device_code {
+            layers = layers.push(profile::device_popup(state, device));
+        }
+        if state.live_sign_in_open {
+            layers = layers.push(profile::live_popup(state));
+        }
     }
     layers.into()
 }

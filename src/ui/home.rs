@@ -193,7 +193,11 @@ fn info_bar(state: &State) -> View {
         .unwrap_or_else(|| ("No announcements.".to_owned(), "Averion".to_owned()));
     let sections = vec![
         section(
-            art::navigation_portrait(state.skin.portraits(), 34).into(),
+            art::portrait(
+                account.and_then(|account| state.skin.portrait(account.name())),
+                34,
+            )
+            .into(),
             "ACCOUNT",
             account_name,
             account_kind,

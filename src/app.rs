@@ -233,21 +233,32 @@ impl Launcher {
         let previous_page = self.state.page;
         let task = self.update_state(message);
         let check = reselect.then(|| self.check_client_update());
-        let name = self
-            .state
-            .accounts
-            .active()
-            .map(crate::account::Account::name);
+        let names: Vec<&str> = if self.state.page == Page::Accounts {
+            // The gallery shows every saved account, so every portrait loads.
+            self.state
+                .accounts
+                .entries
+                .iter()
+                .map(crate::account::Account::name)
+                .collect()
+        } else {
+            self.state
+                .accounts
+                .active()
+                .map(crate::account::Account::name)
+                .into_iter()
+                .collect()
+        };
         let skin = self.state.skin.sync(
             self.state.page == Page::Accounts && previous_page != Page::Accounts,
-            name,
+            &names,
         );
         let mut tasks = vec![task];
         if let Some(check) = check {
             tasks.push(check);
         }
-        if let Some(skin) = skin {
-            tasks.push(skin);
+        if !skin.is_empty() {
+            tasks.push(Task::batch(skin));
         }
         Task::batch(tasks)
     }
@@ -290,7 +301,11 @@ impl Launcher {
                 | Control::CancelLiveSignIn
                 | Control::CancelMicrosoftSignIn
                 | Control::SelectAccount(_)
-                | Control::RemoveAccount(_)),
+                | Control::RemoveAccount(_)
+                | Control::CreateAccount
+                | Control::CloseAccountMenu
+                | Control::OfflineProfile
+                | Control::CloseOfflineForm),
             ) => return self.account_action(control),
             Message::Press(
                 control @ (Control::UpdateFabric | Control::OpenModsFolder | Control::BrowseMods),
@@ -333,16 +348,12 @@ impl Launcher {
                         Control::LiveRedirectInput => "live-redirect-input",
                         _ => "unfocused",
                     };
-                    let y = match self.state.focus {
-                        Control::OfflineName | Control::SaveOffline => 1.,
-                        Control::SelectAccount(i) | Control::RemoveAccount(i) => {
-                            (i + 1) as f32 / (self.state.accounts.entries.len() + 1) as f32
-                        }
-                        _ => 0.,
-                    };
+                    // The detail dialogs are centred overlays and the gallery
+                    // sits near the top of a short page, so the body never
+                    // needs scrolling while tabbing through this page.
                     return Task::batch([
                         operation::focus(target),
-                        operation::snap_to("body", RelativeOffset { x: 0., y }),
+                        operation::snap_to("body", RelativeOffset::START),
                     ]);
                 }
             }
@@ -360,6 +371,10 @@ impl Launcher {
                         | Control::CancelMicrosoftSignIn
                         | Control::SelectAccount(_)
                         | Control::RemoveAccount(_)
+                        | Control::CreateAccount
+                        | Control::CloseAccountMenu
+                        | Control::OfflineProfile
+                        | Control::CloseOfflineForm
                 ) =>
             {
                 return self.account_action(self.state.focus);
@@ -416,11 +431,18 @@ impl Launcher {
                     Ok(accounts) => {
                         self.state.accounts = accounts;
                         self.state.account_status = success.into();
+                        // The save that ran through the form finished with it.
+                        self.state.offline_form_open = false;
+                        self.state.account_input.clear();
                     }
                     Err(error) => self.state.account_status = error,
                 }
                 if !self.state.tabs().contains(&self.state.focus) {
-                    self.state.focus = Control::Profile;
+                    self.state.focus = if self.state.page == Page::Accounts {
+                        Control::CreateAccount
+                    } else {
+                        Control::Profile
+                    };
                 }
                 return self
                     .close_after_activity
@@ -523,6 +545,18 @@ impl Launcher {
                 return self.download_action();
             }
             Message::Activate => self.press(self.state.focus),
+            Message::Escape
+                if self.state.page == Page::Accounts && self.state.account_menu_open =>
+            {
+                return self.account_action(Control::CloseAccountMenu);
+            }
+            Message::Escape
+                if self.state.page == Page::Accounts
+                    && self.state.offline_form_open
+                    && !self.state.account_busy =>
+            {
+                return self.account_action(Control::CloseOfflineForm);
+            }
             Message::Escape
                 if self.state.page == Page::Accounts && self.state.sign_in_cancellable =>
             {
@@ -680,6 +714,51 @@ impl Launcher {
         if self.state.page != Page::Accounts {
             return Task::none();
         }
+        // The creation menu and the offline form only change which transient
+        // controls the page offers, so they never touch account data.
+        match control {
+            Control::CreateAccount => {
+                if self.state.account_menu_open {
+                    self.state.account_menu_open = false;
+                    self.state.focus = Control::CreateAccount;
+                    return Task::none();
+                }
+                self.state.account_menu_open = true;
+                // Focus joins the menu at its first entry, so Tab starts
+                // there instead of skipping an item.
+                self.state.focus = if state::MICROSOFT_SIGN_IN_ENABLED {
+                    Control::MicrosoftSignIn
+                } else {
+                    Control::OfflineProfile
+                };
+                // The panel is anchored under the button, so bring the button
+                // back to the top of the page before it opens.
+                return operation::snap_to("body", RelativeOffset::START);
+            }
+            Control::CloseAccountMenu => {
+                self.state.account_menu_open = false;
+                if !self.state.tabs().contains(&self.state.focus) {
+                    self.state.focus = Control::CreateAccount;
+                }
+                return Task::none();
+            }
+            Control::OfflineProfile => {
+                self.state.account_menu_open = false;
+                self.state.offline_form_open = true;
+                self.state.focus = Control::OfflineName;
+                // The dialog is a centred overlay, so only the input needs
+                // the keyboard focus, not a scrolled page position.
+                return operation::focus("offline-name");
+            }
+            Control::CloseOfflineForm => {
+                self.state.offline_form_open = false;
+                if !self.state.tabs().contains(&self.state.focus) {
+                    self.state.focus = Control::CreateAccount;
+                }
+                return Task::none();
+            }
+            _ => {}
+        }
         if control == Control::CancelMicrosoftSignIn {
             self.cancel_sign_in();
             return Task::none();
@@ -718,6 +797,8 @@ impl Launcher {
             control,
             Control::MicrosoftSignIn | Control::MicrosoftDeviceSignIn
         ) {
+            // The choice was made, so the menu is no longer needed.
+            self.state.account_menu_open = false;
             return if state::MICROSOFT_SIGN_IN_ENABLED {
                 self.sign_in(control == Control::MicrosoftDeviceSignIn)
             } else {
@@ -873,7 +954,9 @@ impl Launcher {
         self.state.live_sign_in_open = false;
         self.state.live_redirect_input.clear();
         self.state.account_status = "Microsoft sign-in cancelled.".into();
-        self.state.focus = Control::MicrosoftSignIn;
+        // The menu that offered the flow is closed, so focus returns to the
+        // button that opens it rather than an entry that no longer exists.
+        self.state.focus = Control::CreateAccount;
     }
 
     fn complete_live_sign_in(&mut self) -> Task<Message> {
@@ -888,7 +971,7 @@ impl Launcher {
             Err(MsError::Cancelled) => {
                 self.state.live_sign_in_open = false;
                 self.state.account_status = MsError::Cancelled.to_string();
-                self.state.focus = Control::MicrosoftSignIn;
+                self.state.focus = Control::CreateAccount;
                 return Task::none();
             }
             Err(_) => {
@@ -1107,6 +1190,15 @@ mod tests {
         let mut launcher = Launcher::default();
         launcher.state.navigate(Page::Accounts);
         launcher.state.microsoft_client_id = Ok("11111111-2222-3333-4444-555555555555".into());
+        let _ = launcher.update(Message::Press(Control::CreateAccount));
+        assert!(launcher.state.account_menu_open);
+        // The menu is modal, so focus stays inside it until it closes.
+        assert!(
+            !launcher
+                .state
+                .tabs()
+                .contains(&Control::Nav(Page::Accounts))
+        );
         assert!(launcher.state.tabs().contains(&Control::MicrosoftSignIn));
         assert!(
             launcher
@@ -1115,6 +1207,7 @@ mod tests {
                 .contains(&Control::MicrosoftDeviceSignIn)
         );
         let task = launcher.update(Message::Press(Control::MicrosoftDeviceSignIn));
+        assert!(!launcher.state.account_menu_open);
         assert_ne!(task.units(), 0);
         assert!(launcher.state.account_busy);
         assert!(launcher.state.sign_in_cancellable);
@@ -1133,6 +1226,14 @@ mod tests {
                 .tabs()
                 .contains(&Control::OpenDeviceVerification)
         );
+        // The device-code dialog owns the cycle while the code is on screen.
+        assert!(
+            !launcher
+                .state
+                .tabs()
+                .contains(&Control::Nav(Page::Accounts))
+        );
+        assert!(!launcher.state.tabs().contains(&Control::CreateAccount));
         let _ = launcher.update(Message::Press(Control::CancelMicrosoftSignIn));
         assert!(!launcher.state.sign_in_cancellable);
         assert!(launcher.state.device_code.is_none());
@@ -1161,6 +1262,8 @@ mod tests {
         assert!(!launcher.state.account_busy);
 
         launcher.state.microsoft_client_id = Err(SignInError::MissingClientId);
+        // Without a client id the menu offers the browser flow only.
+        let _ = launcher.update(Message::Press(Control::CreateAccount));
         assert!(launcher.state.tabs().contains(&Control::MicrosoftSignIn));
         assert!(
             !launcher
@@ -1171,6 +1274,62 @@ mod tests {
     }
 
     #[test]
+    fn create_account_menu_and_offline_form_are_transient() {
+        let mut launcher = Launcher::default();
+        launcher.state.navigate(Page::Accounts);
+
+        let _ = launcher.update(Message::Press(Control::CreateAccount));
+        assert!(launcher.state.account_menu_open);
+        // Focus joins the menu, which replaces the page's own tab order.
+        assert_eq!(launcher.state.focus, Control::MicrosoftSignIn);
+        assert!(
+            !launcher
+                .state
+                .tabs()
+                .contains(&Control::Nav(Page::Accounts))
+        );
+
+        let _ = launcher.update(Message::Escape);
+        assert!(!launcher.state.account_menu_open);
+        assert_eq!(launcher.state.focus, Control::CreateAccount);
+
+        let _ = launcher.update(Message::Press(Control::CreateAccount));
+        let _ = launcher.update(Message::Press(Control::OfflineProfile));
+        assert!(!launcher.state.account_menu_open);
+        assert!(launcher.state.offline_form_open);
+        assert_eq!(launcher.state.focus, Control::OfflineName);
+        assert!(launcher.state.tabs().contains(&Control::SaveOffline));
+        // The offline dialog is modal: the page behind it leaves the cycle.
+        assert!(
+            !launcher
+                .state
+                .tabs()
+                .contains(&Control::Nav(Page::Accounts))
+        );
+        assert!(!launcher.state.tabs().contains(&Control::CreateAccount));
+
+        let _ = launcher.update(Message::Escape);
+        assert!(!launcher.state.offline_form_open);
+        assert_eq!(launcher.state.focus, Control::CreateAccount);
+
+        // A finished save closes the form it was typed into.
+        let _ = launcher.update(Message::Press(Control::CreateAccount));
+        let _ = launcher.update(Message::Press(Control::OfflineProfile));
+        assert!(launcher.state.offline_form_open);
+        let _ = launcher.update(Message::AccountsUpdated(
+            Ok(Default::default()),
+            "Offline account saved.",
+        ));
+        assert!(!launcher.state.offline_form_open);
+
+        // Navigating away dismisses whatever creation UI is open.
+        let _ = launcher.update(Message::Press(Control::CreateAccount));
+        let _ = launcher.update(Message::Press(Control::Nav(Page::Home)));
+        assert!(!launcher.state.account_menu_open);
+        assert!(!launcher.state.offline_form_open);
+    }
+
+    #[test]
     fn live_sign_in_form_validates_and_starts_without_client_id() {
         let mut launcher = Launcher::default();
         launcher.state.navigate(Page::Accounts);
@@ -1178,6 +1337,14 @@ mod tests {
         launcher.state.live_sign_in_open = true;
         assert!(launcher.state.tabs().contains(&Control::LiveRedirectInput));
         assert!(launcher.state.tabs().contains(&Control::CompleteLiveSignIn));
+        // The paste dialog is modal the same way the other detail dialogs are.
+        assert!(
+            !launcher
+                .state
+                .tabs()
+                .contains(&Control::Nav(Page::Accounts))
+        );
+        assert!(!launcher.state.tabs().contains(&Control::CreateAccount));
 
         let _ = launcher.update(Message::Press(Control::CompleteLiveSignIn));
         assert!(!launcher.state.account_busy);

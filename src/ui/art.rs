@@ -149,20 +149,15 @@ pub fn icon(index: usize, size: u32, selected: bool) -> Image {
         .content_fit(ContentFit::Contain)
 }
 
-fn portraits(skin: Option<&skin::Portraits>) -> &skin::Portraits {
-    static FALLBACK: OnceLock<skin::Portraits> = OnceLock::new();
-    skin.unwrap_or_else(|| FALLBACK.get_or_init(skin::fallback_portraits))
+fn resolved(skin: Option<&skin::Portrait>) -> &skin::Portrait {
+    static FALLBACK: OnceLock<skin::Portrait> = OnceLock::new();
+    skin.unwrap_or_else(|| FALLBACK.get_or_init(skin::fallback_portrait))
 }
 
-pub(super) fn profile_portrait(width: u32, skin: Option<&skin::Portraits>) -> Image {
-    Image::new(portraits(skin).profile.clone())
-        .width(width)
-        .height(width * 5 / 4)
-        .content_fit(ContentFit::Contain)
-}
-
-pub(super) fn navigation_portrait(skin: Option<&skin::Portraits>, size: u32) -> Image {
-    Image::new(portraits(skin).navigation.clone())
+/// The account bust at a fixed size, used by the Home info bar and by every
+/// Accounts tile so saved accounts always render identically.
+pub(super) fn portrait(skin: Option<&skin::Portrait>, size: u32) -> Image {
+    Image::new(resolved(skin).bust.clone())
         .width(size)
         .height(size)
         .content_fit(ContentFit::Contain)

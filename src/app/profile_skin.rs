@@ -3,85 +3,98 @@ use crate::{
     api::Https,
     game_directory::GameDirectory,
     message::Message,
-    ui::art::skin::{Portraits, portraits},
+    ui::art::skin::{Portrait, portrait},
 };
 use iced::{Task, task};
+use std::collections::HashMap;
 
+/// Skin portraits for the accounts the page currently shows, keyed by name so
+/// the Home info bar and the Accounts tiles share one lookup.
 #[derive(Default)]
 pub(crate) struct Preview {
     https: Https,
-    name: Option<String>,
+    entries: HashMap<String, Entry>,
+    generation: u64,
+}
+
+struct Entry {
     generation: u64,
     request: Option<task::Handle>,
-    result: Option<Result<Portraits, Error>>,
+    result: Option<Result<Portrait, Error>>,
 }
 
 impl Preview {
-    pub(crate) fn sync(
-        &mut self,
-        retry_unavailable: bool,
-        name: Option<&str>,
-    ) -> Option<Task<Message>> {
-        let same_name = self
-            .name
-            .as_deref()
-            .zip(name)
-            .is_some_and(|(loaded, selected)| loaded.eq_ignore_ascii_case(selected));
-        if same_name && !(retry_unavailable && matches!(self.result, Some(Err(Error::Unavailable))))
+    /// Starts a fetch for every requested name that has no usable portrait yet.
+    /// Names that are no longer requested are dropped so leaving the Accounts
+    /// page releases their surfaces; `retry_unavailable` re-requests transient
+    /// failures once, when the Accounts page is (re)opened.
+    pub(crate) fn sync(&mut self, retry_unavailable: bool, names: &[&str]) -> Vec<Task<Message>> {
+        self.entries
+            .retain(|key, _| names.iter().any(|name| name.eq_ignore_ascii_case(key)));
+        let mut tasks = Vec::new();
+        for name in names {
+            let key = name.to_ascii_lowercase();
+            if let Some(entry) = self.entries.get(&key) {
+                let retry =
+                    retry_unavailable && matches!(entry.result, Some(Err(Error::Unavailable)));
+                if !retry {
+                    continue;
+                }
+            }
+            self.generation = self.generation.wrapping_add(1);
+            let generation = self.generation;
+            let https = self.https.clone();
+            let name = (*name).to_owned();
+            let (task, handle) = Task::perform(
+                async move {
+                    let cache_dir = GameDirectory::discover().ok().and_then(|directory| {
+                        directory.prepare_cache().ok()?;
+                        Some(directory.skin_cache())
+                    });
+                    let skin = tokio::time::timeout(
+                        std::time::Duration::from_secs(10),
+                        skin::lookup_cached(&https, cache_dir.as_deref(), &name),
+                    )
+                    .await
+                    .map_err(|_| Error::Unavailable)??;
+                    Ok(portrait(&skin))
+                },
+                move |result| Message::ProfileSkinReady(generation, result),
+            )
+            .abortable();
+            self.entries.insert(
+                key,
+                Entry {
+                    generation,
+                    request: Some(handle.abort_on_drop()),
+                    result: None,
+                },
+            );
+            tasks.push(task);
+        }
+        tasks
+    }
+
+    pub(crate) fn complete(&mut self, generation: u64, result: Result<Portrait, Error>) {
+        if let Some(entry) = self
+            .entries
+            .values_mut()
+            .find(|entry| entry.generation == generation)
+            && entry.request.take().is_some()
         {
-            return None;
-        }
-        self.reset();
-        let name = name?.to_owned();
-
-        self.name = Some(name.clone());
-        self.generation = self.generation.wrapping_add(1);
-        let generation = self.generation;
-        let https = self.https.clone();
-        let (task, handle) = Task::perform(
-            async move {
-                let cache_dir = GameDirectory::discover().ok().and_then(|directory| {
-                    directory.prepare_cache().ok()?;
-                    Some(directory.skin_cache())
-                });
-                let skin = tokio::time::timeout(
-                    std::time::Duration::from_secs(10),
-                    skin::lookup_cached(&https, cache_dir.as_deref(), &name),
-                )
-                .await
-                .map_err(|_| Error::Unavailable)??;
-                Ok(portraits(&skin))
-            },
-            move |result| Message::ProfileSkinReady(generation, result),
-        )
-        .abortable();
-        self.request = Some(handle.abort_on_drop());
-        Some(task)
-    }
-
-    pub(crate) fn complete(&mut self, generation: u64, result: Result<Portraits, Error>) {
-        if generation == self.generation && self.request.take().is_some() {
-            self.result = Some(result);
+            entry.result = Some(result);
         }
     }
 
-    fn reset(&mut self) {
-        self.request = None;
-        self.name = None;
-        self.result = None;
-    }
-
-    pub(crate) fn portraits(&self) -> Option<&Portraits> {
-        self.result.as_ref().and_then(|result| result.as_ref().ok())
-    }
-
-    pub(crate) fn status(&self) -> Option<&'static str> {
-        match self.result {
-            Some(Err(Error::Missing)) => Some("No public skin for this name."),
-            Some(Err(Error::Unavailable)) => Some("Skin preview unavailable."),
-            _ if self.request.is_some() => Some("Loading skin…"),
-            _ => None,
-        }
+    /// The finished portrait for `name`, or `None` while it loads, after a
+    /// failure, or when the name is not part of the requested set.
+    pub(crate) fn portrait(&self, name: &str) -> Option<&Portrait> {
+        self.entries
+            .get(&name.to_ascii_lowercase())?
+            .result
+            .as_ref()?
+            .as_ref()
+            .ok()
     }
 }
 
@@ -89,48 +102,75 @@ impl Preview {
 mod tests {
     use super::*;
 
-    #[test]
-    fn changing_accounts_clears_the_image_and_ignores_obsolete_results() {
-        let mut preview = Preview::default();
-        let _initial = preview.sync(false, Some("FirstPlayer"));
-        let initial = preview.generation;
-        let image = || {
-            let handle = iced::widget::image::Handle::from_rgba(1, 1, vec![255; 4]);
-            Portraits {
-                profile: handle.clone(),
-                navigation: handle,
-            }
-        };
-        preview.complete(initial, Ok(image()));
-        assert!(preview.portraits().is_some());
+    fn portrait() -> Portrait {
+        Portrait {
+            bust: iced::widget::image::Handle::from_rgba(1, 1, vec![255; 4]),
+        }
+    }
 
-        let _cached = preview.sync(true, Some("FIRSTPLAYER"));
-        assert_eq!(preview.generation, initial);
-        assert!(preview.portraits().is_some());
-
-        let _changed = preview.sync(false, Some("SecondPlayer"));
-        let changed = preview.generation;
-        assert_ne!(changed, initial);
-        assert!(preview.portraits().is_none());
-        preview.complete(initial, Ok(image()));
-        assert_eq!(preview.status(), Some("Loading skin…"));
-
-        assert!(preview.sync(false, Some("SecondPlayer")).is_none());
-        let _removed = preview.sync(false, None);
-        preview.complete(changed, Ok(image()));
-        assert!(preview.portraits().is_none());
-        let _reopened = preview.sync(true, Some("SecondPlayer"));
-        preview.complete(preview.generation, Err(Error::Missing));
-        assert_eq!(preview.status(), Some("No public skin for this name."));
+    fn generation_of(preview: &Preview, name: &str) -> u64 {
+        preview.entries[&name.to_ascii_lowercase()].generation
     }
 
     #[test]
-    fn opening_the_profile_retries_an_unavailable_skin() {
+    fn loads_each_requested_name_once_and_drops_names_no_longer_present() {
         let mut preview = Preview::default();
-        assert!(preview.sync(false, Some("Player")).is_some());
-        preview.complete(preview.generation, Err(Error::Unavailable));
-        assert!(preview.sync(false, Some("Player")).is_none());
-        assert!(preview.sync(true, Some("Player")).is_some());
-        assert_eq!(preview.status(), Some("Loading skin…"));
+        assert_eq!(preview.sync(false, &["FirstPlayer"]).len(), 1);
+        let first = generation_of(&preview, "FirstPlayer");
+        // The same name in another casing is the same account picture.
+        assert!(preview.sync(false, &["FIRSTPLAYER"]).is_empty());
+        preview.complete(first, Ok(portrait()));
+        assert!(preview.portrait("FirstPlayer").is_some());
+
+        assert_eq!(
+            preview.sync(false, &["FirstPlayer", "SecondPlayer"]).len(),
+            1
+        );
+        let second = generation_of(&preview, "SecondPlayer");
+        // Dropping a name releases it and ignores its late result.
+        assert_eq!(preview.sync(false, &["SecondPlayer"]).len(), 0);
+        assert!(preview.portrait("FirstPlayer").is_none());
+        preview.complete(first, Ok(portrait()));
+        assert!(preview.portrait("FirstPlayer").is_none());
+        preview.complete(second, Ok(portrait()));
+        assert!(preview.portrait("SecondPlayer").is_some());
+
+        assert!(preview.sync(false, &[]).is_empty());
+        assert!(preview.portrait("SecondPlayer").is_none());
+    }
+
+    #[test]
+    fn only_transient_failures_are_retried_when_the_accounts_page_reopens() {
+        let mut preview = Preview::default();
+        assert_eq!(preview.sync(false, &["Player"]).len(), 1);
+        let generation = generation_of(&preview, "Player");
+        preview.complete(generation, Err(Error::Missing));
+        // A name without a public skin is not refetched on every visit.
+        assert!(preview.sync(true, &["Player"]).is_empty());
+        assert!(preview.portrait("Player").is_none());
+
+        preview.sync(false, &["OtherPlayer"]);
+        let other = generation_of(&preview, "OtherPlayer");
+        preview.complete(other, Err(Error::Unavailable));
+        assert!(preview.sync(false, &["OtherPlayer"]).is_empty());
+        assert_eq!(preview.sync(true, &["OtherPlayer"]).len(), 1);
+        assert!(preview.portrait("OtherPlayer").is_none());
+    }
+
+    #[test]
+    fn a_restarted_request_ignores_the_previous_attempt_result() {
+        let mut preview = Preview::default();
+        preview.sync(false, &["Player"]);
+        let first = generation_of(&preview, "Player");
+        preview.complete(first, Err(Error::Unavailable));
+
+        assert_eq!(preview.sync(true, &["Player"]).len(), 1);
+        let second = generation_of(&preview, "Player");
+        assert_ne!(first, second);
+
+        preview.complete(first, Ok(portrait()));
+        assert!(preview.portrait("Player").is_none());
+        preview.complete(second, Ok(portrait()));
+        assert!(preview.portrait("Player").is_some());
     }
 }

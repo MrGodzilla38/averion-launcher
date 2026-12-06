@@ -74,8 +74,8 @@ impl Drop for Presence {
 
 fn client_id() -> Option<String> {
     // Resolved like the Microsoft sign-in client ID: the process environment
-    // wins over `.env`, `.env` over the build-time default. Without an ID the
-    // launcher never connects to Discord.
+    // wins over the embedded `.env`, the embedded `.env` over the build-time
+    // default. Without an ID the launcher never connects to Discord.
     env::client_id(env::DISCORD_CLIENT_ID)
         .or_else(|| option_env!("AVERION_DISCORD_CLIENT_ID").map(str::to_owned))
         .filter(|id| !id.is_empty())

@@ -1,16 +1,12 @@
 //! Single source for every endpoint URL, host allowlist and client ID.
 //!
-//! The source tree must not hardcode URLs: they live in the `.env` file at
-//! the project root (or beside the installed executable) and are read once.
-//! A missing file or key fails with a message that names the path searched
-//! and the keys required, with no fallback values in code.
+//! The configuration is compiled into the executable: `build.rs` stages `.env`
+//! (or `.env.example` when a fresh clone has no `.env`) and this module parses
+//! that embedded copy once. Changing a value means editing `.env` and
+//! rebuilding; the running executable never searches for a config file, so it
+//! starts the same way from any directory.
 
-use std::{
-    collections::HashMap,
-    env as process_env, fs,
-    path::{Path, PathBuf},
-    sync::OnceLock,
-};
+use std::{collections::HashMap, env as process_env, sync::OnceLock};
 
 /// Microsoft sign-in client ID key; optional, sign-in reports a readable
 /// configuration error without it.
@@ -59,7 +55,7 @@ const REQUIRED: &[&str] = &[
     "AVERION_MS_MC_RELYING_PARTY",
     "AVERION_MS_VERIFICATION_HOSTS",
     "AVERION_MS_CALLBACK_URL",
-    // Test fixtures; tests must run from a copied .env.example.
+    // Test fixtures; `cargo test` reads them from the embedded configuration.
     "AVERION_TEST_SERVER_URL",
     "AVERION_TEST_VERIFICATION_URI",
     "AVERION_TEST_UNTRUSTED_HOST",
@@ -89,17 +85,22 @@ const LISTS: &[&str] = &[
 ];
 
 struct Values {
-    path: PathBuf,
     entries: HashMap<&'static str, &'static str>,
     lists: HashMap<&'static str, &'static [&'static str]>,
     hosts: HashMap<&'static str, &'static str>,
 }
 
+/// Configuration compiled into the executable by `build.rs`.
+const EMBEDDED: &str = include_str!(concat!(env!("OUT_DIR"), "/averion.env"));
+/// How the configuration is named in messages.
+const SOURCE: &str = "the embedded .env";
+
 static VALUES: OnceLock<Result<Values, String>> = OnceLock::new();
 
-/// Loads `.env` up front so the launcher can print a readable error and exit
-/// instead of panicking on first use. Accessors below panic with the same
-/// message when they are reached first, which is how tests fail.
+/// Parses the embedded configuration up front so the launcher can log a
+/// readable error and exit instead of panicking on first use. Accessors below
+/// panic with the same message when they are reached first, which is how tests
+/// fail.
 pub(crate) fn load() -> Result<(), String> {
     match VALUES.get_or_init(read) {
         Ok(_) => Ok(()),
@@ -107,18 +108,18 @@ pub(crate) fn load() -> Result<(), String> {
     }
 }
 
-/// Value of `key` from `.env`; panics with an explanatory message when the
-/// file or key is missing.
+/// Value of `key` from the embedded configuration; panics with an explanatory
+/// message when a key is missing.
 pub(crate) fn get(key: &str) -> &'static str {
     let values = values();
     values
         .entries
         .get(key)
         .copied()
-        .unwrap_or_else(|| panic!("{key} is not defined in {}", values.path.display()))
+        .unwrap_or_else(|| panic!("{key} is not defined in {SOURCE}"))
 }
 
-/// Optional `.env` value; `None` when absent or empty.
+/// Optional embedded value; `None` when absent or empty.
 pub(crate) fn optional(key: &str) -> Option<&'static str> {
     values()
         .entries
@@ -127,13 +128,13 @@ pub(crate) fn optional(key: &str) -> Option<&'static str> {
         .filter(|value| !value.is_empty())
 }
 
-/// Comma-separated allowlist from `.env` as a static slice.
+/// Comma-separated allowlist as a static slice.
 pub(crate) fn list(key: &str) -> &'static [&'static str] {
     values()
         .lists
         .get(key)
         .copied()
-        .unwrap_or_else(|| panic!("{key} is not a comma-separated key in .env"))
+        .unwrap_or_else(|| panic!("{key} is not a comma-separated key in {SOURCE}"))
 }
 
 /// Host parsed from the URL stored under `key`.
@@ -142,11 +143,11 @@ pub(crate) fn host(key: &str) -> &'static str {
         .hosts
         .get(key)
         .copied()
-        .unwrap_or_else(|| panic!("{key} in .env is not a URL with a host"))
+        .unwrap_or_else(|| panic!("{key} in {SOURCE} is not a URL with a host"))
 }
 
-/// A client ID: the process environment wins over `.env`, matching the
-/// documented precedence; empty means "not configured".
+/// A client ID: the process environment wins over the embedded `.env`,
+/// matching the documented precedence; empty means "not configured".
 pub(crate) fn client_id(key: &str) -> Option<String> {
     process_env::var(key)
         .ok()
@@ -162,10 +163,7 @@ fn values() -> &'static Values {
 }
 
 fn read() -> Result<Values, String> {
-    let path = locate()?;
-    let text = fs::read_to_string(&path)
-        .map_err(|error| format!("Averion could not read {}: {error}", path.display()))?;
-    let entries = parse(&text, &path)?;
+    let entries = parse(EMBEDDED, SOURCE)?;
     let missing: Vec<&str> = REQUIRED
         .iter()
         .copied()
@@ -173,9 +171,8 @@ fn read() -> Result<Values, String> {
         .collect();
     if !missing.is_empty() {
         return Err(format!(
-            "Averion could not find {} in {}. Copy .env.example to .env and fill in every value.",
-            missing.join(", "),
-            path.display()
+            "Averion could not find {} in {SOURCE}. Fill in every value in `.env` and rebuild.",
+            missing.join(", ")
         ));
     }
     let mut lists: HashMap<&'static str, &'static [&'static str]> = HashMap::new();
@@ -196,7 +193,6 @@ fn read() -> Result<Values, String> {
         }
     }
     Ok(Values {
-        path,
         entries,
         lists,
         hosts,
@@ -204,8 +200,9 @@ fn read() -> Result<Values, String> {
 }
 
 /// Parses `KEY=VALUE` lines; values are leaked so accessors can return
-/// `&'static str` without repeated allocation.
-fn parse(text: &str, path: &Path) -> Result<HashMap<&'static str, &'static str>, String> {
+/// `&'static str` without repeated allocation. `source` only names the input
+/// in error messages.
+fn parse(text: &str, source: &str) -> Result<HashMap<&'static str, &'static str>, String> {
     let mut entries = HashMap::new();
     for line in text.lines() {
         let line = line.trim();
@@ -215,39 +212,12 @@ fn parse(text: &str, path: &Path) -> Result<HashMap<&'static str, &'static str>,
         let line = line.strip_prefix("export ").unwrap_or(line);
         let Some((key, value)) = line.split_once('=') else {
             return Err(format!(
-                "Averion could not parse {}: expected KEY=VALUE, found \"{line}\"",
-                path.display()
+                "Averion could not parse {source}: expected KEY=VALUE, found \"{line}\""
             ));
         };
         entries.insert(leak(key.trim()), leak(unquote(value.trim())));
     }
     Ok(entries)
-}
-
-/// `.env` next to the working directory first (development and tests), then
-/// next to the executable (installed launchers started from anywhere).
-fn locate() -> Result<PathBuf, String> {
-    let mut searched = Vec::new();
-    if let Ok(directory) = process_env::current_dir() {
-        let candidate = directory.join(".env");
-        searched.push(candidate.display().to_string());
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-    }
-    if let Ok(executable) = process_env::current_exe()
-        && let Some(directory) = executable.parent()
-    {
-        let candidate = directory.join(".env");
-        searched.push(candidate.display().to_string());
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-    }
-    Err(format!(
-        "Averion could not find a .env file (searched {}). Copy .env.example to .env.",
-        searched.join(" and ")
-    ))
 }
 
 fn unquote(value: &str) -> &str {
@@ -268,6 +238,7 @@ fn leak(value: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn example_file_defines_every_required_key() {
@@ -284,11 +255,22 @@ mod tests {
         }
     }
 
+    /// Regression guard for `build.rs`: the staged configuration (`.env`, or
+    /// `.env.example` on a fresh clone) must parse and define every required
+    /// key, or every build would ship a launcher that refuses to start.
+    #[test]
+    fn embedded_configuration_is_complete() {
+        read().expect("the staged configuration must define every required key");
+    }
+
     #[test]
     fn parsing_rejects_broken_lines_and_keeps_values_intact() {
-        let path = Path::new(".env.example");
-        assert!(parse("KEY without separator", path).is_err());
-        let values = parse("# comment\nexport A= http://x \nB=\"quoted\"\n", path).unwrap();
+        assert!(parse("KEY without separator", ".env.example").is_err());
+        let values = parse(
+            "# comment\nexport A= http://x \nB=\"quoted\"\n",
+            ".env.example",
+        )
+        .unwrap();
         assert_eq!(values.get("A"), Some(&"http://x"));
         assert_eq!(values.get("B"), Some(&"quoted"));
     }

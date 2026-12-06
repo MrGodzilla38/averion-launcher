@@ -41,6 +41,7 @@ impl GameDirectory {
             "config",
             "cache",
             "logs",
+            "launcher-logs",
         ] {
             ensure_directory(&self.root.join(name))?;
         }
@@ -93,6 +94,13 @@ impl GameDirectory {
     /// Launcher-owned game logs, including captured Minecraft output.
     pub(crate) fn logs(&self) -> PathBuf {
         self.root.join("logs")
+    }
+
+    /// Launcher startup errors and panics; written by `crate::logger`, which
+    /// creates the directory on demand because failures can happen before
+    /// `prepare` runs.
+    pub(crate) fn launcher_logs(&self) -> PathBuf {
+        self.root.join("launcher-logs")
     }
 
     /// Serializes installs and launches for this game root across launcher processes.

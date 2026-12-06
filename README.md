@@ -49,6 +49,7 @@ Averion stores its data under `~/.averion/` on Linux and `%APPDATA%\.averion\` o
 | `config/selected-version` | Last selected Minecraft release |
 | `java/` | Java runtimes downloaded by Averion |
 | `logs/minecraft-*/` | Captured output for each Minecraft launch |
+| `launcher-logs/launcher.log` | Launcher startup errors and panics (release builds have no console) |
 
 ## Build and run from source
 
@@ -57,13 +58,13 @@ Install Rust through rustup. The repository requests stable Rust with rustfmt an
 - **Linux** requires an X11 or Wayland desktop session. Install a C compiler and linker, pkg-config, OpenSSL development libraries, CA certificates, X11/XCB, Wayland and xkbcommon development libraries, and system fonts. The CI workflow lists the packages for Ubuntu 24.04. [Linux build dependencies](.github/workflows/ci.yml)
 - **Windows** uses the x86_64 MSVC Rust toolchain, Visual Studio C++ Build Tools and a Windows SDK.
 
-The launcher reads all URLs, hosts and feature IDs from a `.env` file; it does not ship built-in fallbacks. Copy the template and fill in every value before the first start — a missing file or key stops the launcher with an explanatory error:
+The launcher reads all URLs, hosts and feature IDs from a `.env` file; it does not ship built-in fallbacks. The build embeds that configuration into the executable — `build.rs` stages `.env` (or `.env.example` when a fresh clone has none) and `src/config/env.rs` parses the embedded copy — so the launcher starts from any directory with no file beside it. On a fresh clone, stage the template first:
 
 ```sh
 cp .env.example .env
 ```
 
-The file is searched next to the working directory first, then next to the executable. `src/config/env.rs` is the only code that reads it.
+Fill in every value before the first start and rebuild after each change — a missing key stops the launcher with an explanatory error. Release builds have no console, so startup failures and panics are appended to `launcher-logs/launcher.log` in the data directory instead.
 
 From the repository root, start the launcher with:
 

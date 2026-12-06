@@ -8,6 +8,7 @@ mod desktop_entry;
 pub mod download;
 mod game_directory;
 mod launch;
+mod logger;
 mod message;
 mod mojang;
 mod presence;
@@ -47,19 +48,27 @@ fn window_settings() -> iced::window::Settings {
 }
 
 pub fn run() -> iced::Result {
-    // Fail before the window opens with a readable message instead of a
-    // panic on first URL access.
+    // Record panics too: release builds have no console, so the log file is
+    // the only place a pre-window failure becomes visible.
+    logger::install_panic_hook();
+    // Fail before the window opens with a logged, readable message instead of
+    // a silent exit.
     if let Err(message) = config::env::load() {
+        logger::error(&message);
         eprintln!("{message}");
         std::process::exit(1);
     }
     #[cfg(target_os = "linux")]
     desktop_entry::install();
-    iced::application(Launcher::boot, Launcher::update, Launcher::view)
+    let result = iced::application(Launcher::boot, Launcher::update, Launcher::view)
         .font(include_bytes!("../assets/fonts/Minecraft.ttf").as_slice())
         .title("Averion Launcher")
         .theme(theme::dark())
         .subscription(Launcher::subscription)
         .window(window_settings())
-        .run()
+        .run();
+    if let Err(error) = &result {
+        logger::error(&format!("the window could not start: {error:?}"));
+    }
+    result
 }

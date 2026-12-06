@@ -302,8 +302,8 @@ pub(crate) fn extract_live_code(input: &str) -> Result<Zeroizing<String>, Error>
 
 pub(crate) fn client_id() -> Result<String, Error> {
     let runtime = std::env::var_os(env::MICROSOFT_CLIENT_ID);
-    // The process environment wins over `.env`, `.env` over the build-time
-    // default, matching the documented precedence.
+    // The process environment wins over the embedded `.env`, the embedded
+    // `.env` over the build-time default, matching the documented precedence.
     let from_file = runtime
         .is_none()
         .then(|| env::optional(env::MICROSOFT_CLIENT_ID))

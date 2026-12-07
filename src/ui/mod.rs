@@ -79,16 +79,11 @@ fn nav_item(state: &State, page: Page, height: u32) -> View {
     .style(move |_, status| nav(selected, focused, status))
     .into()
 }
-
-/// Uppercase tag naming a nav group, aligned to the shared icon column.
 fn section_tag(label: &'static str) -> View {
-    container(text(label).size(11).color(MUTED).font(Font {
-        weight: iced::font::Weight::Medium,
-        ..Font::DEFAULT
-    }))
-    .width(Fill)
-    .padding(iced::Padding::new(0.).left(NAV_TAG_INDENT))
-    .into()
+    container(text(label).size(11).color(MUTED))
+        .width(Fill)
+        .padding(iced::Padding::new(0.).left(NAV_TAG_INDENT))
+        .into()
 }
 
 /// A one-pixel divider inset to the pill edges instead of spanning the rail.

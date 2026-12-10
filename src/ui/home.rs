@@ -109,7 +109,7 @@ fn launch(state: &State, tall: bool) -> View {
     let (main_width, total_width) = play_widths(compact);
     let height = if tall { 76 } else { 56 };
     let icon_size = if tall { 22 } else { 18 };
-    let focused = state.focus == Control::StartDownload;
+    let focused = focus_ring(state, Control::StartDownload);
     let enabled = state.home_action_enabled();
     let main = button(
         container(
@@ -138,7 +138,7 @@ fn launch(state: &State, tall: bool) -> View {
         style.border.radius = iced::border::Radius::default().left(RADIUS);
         style
     });
-    let dropdown_focused = state.focus == Control::VersionPreview;
+    let dropdown_focused = focus_ring(state, Control::VersionPreview);
     let dropdown = button(art::glyph(art::Glyph::Chevron, 14))
         .width(52)
         .height(height)
@@ -698,7 +698,7 @@ fn download_action(
     .height(40);
     match accent {
         Some(accent) => {
-            let focused = state.focus == Control::DownloadAction;
+            let focused = focus_ring(state, Control::DownloadAction);
             control
                 .style(move |_, status| launch_button_style(accent, focused, status))
                 .into()

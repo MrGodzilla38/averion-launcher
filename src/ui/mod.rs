@@ -50,13 +50,17 @@ pub fn hero_size(size: iced::Size) -> (u32, u32) {
     (width.round() as u32, height.round() as u32)
 }
 
+fn focus_ring(state: &State, id: Control) -> bool {
+    state.focus == id && state.focus_visible
+}
+
 fn action(
     state: &State,
     id: Control,
     content: impl Into<View>,
     selected: bool,
 ) -> button::Button<'static, Message> {
-    let focused = state.focus == id;
+    let focused = focus_ring(state, id);
     button(content)
         .padding([7, 9])
         .on_press(Message::Press(id))
@@ -68,7 +72,7 @@ fn action(
 /// every state, so glyphs never shift when a row becomes selected.
 fn nav_item(state: &State, page: Page, height: u32) -> View {
     let selected = state.page == page;
-    let focused = state.focus == Control::Nav(page);
+    let focused = focus_ring(state, Control::Nav(page));
     let rail = container(
         container(Space::new())
             .width(NAV_RAIL)
@@ -193,7 +197,7 @@ fn sidebar(state: &State) -> View {
 /// iced places a button's content at the padding offset instead of centring it,
 /// so the glyph is centred by a filling container.
 fn window_button(state: &State, id: Control, icon: art::SvgIcon, close: bool) -> View {
-    let focused = state.focus == id;
+    let focused = focus_ring(state, id);
     let glyph = container(art::svg_icon(icon, WINDOW_GLYPH, TEXT))
         .width(Fill)
         .height(Fill)

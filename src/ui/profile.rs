@@ -264,7 +264,7 @@ fn tile(state: &State, index: usize) -> View {
 
     let remove = Control::RemoveAccount(index);
     let close = {
-        let focused = state.focus == remove;
+        let focused = focus_ring(state, remove);
         // iced pins button content at the padding offset, so the glyph is
         // centred by a filling container like the window controls are.
         button(
@@ -303,7 +303,7 @@ fn tile(state: &State, index: usize) -> View {
             .into()
     } else {
         let select = Control::SelectAccount(index);
-        let focused = state.focus == select;
+        let focused = focus_ring(state, select);
         button(body)
             .width(TILE)
             .height(TILE_HEIGHT)

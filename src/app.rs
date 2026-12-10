@@ -226,6 +226,11 @@ impl Launcher {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Press(_) => self.state.focus_visible = false,
+            Message::Focus(_) | Message::Activate => self.state.focus_visible = true,
+            _ => {}
+        }
         let reselect = matches!(
             message,
             Message::Press(Control::Version(_) | Control::HomeVersion(_))
@@ -1511,6 +1516,19 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn the_focus_ring_follows_the_keyboard_and_not_the_pointer() {
+        let mut launcher = Launcher::default();
+        let _ = launcher.update(Message::Press(Control::Nav(Page::Versions)));
+        assert!(!launcher.state.focus_visible);
+        let _ = launcher.update(Message::Focus(false));
+        assert!(launcher.state.focus_visible);
+        let _ = launcher.update(Message::Press(Control::Nav(Page::Home)));
+        assert!(!launcher.state.focus_visible);
+        let _ = launcher.update(Message::Activate);
+        assert!(launcher.state.focus_visible);
     }
 
     #[test]

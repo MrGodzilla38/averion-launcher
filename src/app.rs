@@ -687,7 +687,7 @@ impl Launcher {
             let position = match (self.state.page, self.state.focus) {
                 (Page::Home, Control::News | Control::Details) => 1.,
                 (Page::Versions, Control::VersionFamily(i)) => {
-                    let columns = ui::version_columns(self.state.compact);
+                    let columns = ui::version_columns(self.state.size);
                     let last_row = (crate::catalog::families().count() - 1) / columns;
                     (i / columns) as f32 / last_row.max(1) as f32
                 }

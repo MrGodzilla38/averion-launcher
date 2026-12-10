@@ -61,7 +61,7 @@ Keep the same footprint and location through each state. A single activation cap
 
 | Available logical width | Layout |
 |---|---|
-| ≥1280 | Center content on a maximum 1280-wide stage. 32–48 outer gutters. Full labels and profile when measured widths fit. Keep the 440 × 220 preview centered. Both source entries occupy one strip. |
+| ≥1280 | Secondary pages (Versions, Mods, Accounts, News, Friends, Settings) fill the width beside the sidebar with 16 px gutters; the Versions gallery gains columns as the window widens so cards keep their shape. Home keeps its 440 × 220 preview centered. Full labels and profile when measured widths fit. Both source entries occupy one strip. |
 | 960–1279 | 24 gutters. Use the regular or compact card according to the shell layout. Keep Home and Versions visible. Move lowest-priority destinations to labelled More before any label is clipped, beginning with planned items. Profile can collapse its second line first. |
 | 640–959 | 16 gutters, compact wordmark, Home, Versions, More and a 36-wide avatar trigger at right with explicit focus help. Move additional destinations into More in their canonical order. Use a centered 320 × 160 card. Stack source entries below Launch. |
 | Short height / enlarged text | Single vertical content scroll below navigation. Reduce stage spacing first. Let news move below the fold. Retain normal type and control hit sizes. With less effective width, keep Home/current route, More and profile, collapse wordmark to “A”. Allow full labels in More and return focus there if an active item moves inside it. |

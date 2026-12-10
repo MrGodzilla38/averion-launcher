@@ -27,8 +27,19 @@ const MINECRAFT_FONT: Font = Font {
     ..Font::with_name("Minecraft")
 };
 
-pub fn version_columns(compact: bool) -> usize {
-    if compact { 2 } else { 3 }
+/// How many family cards fit across one Versions row. Cards keep a stable
+/// shape (about 256 px) and gain a column whenever the window can afford one,
+/// so a maximised window spreads the gallery instead of stretching its cards.
+pub fn version_columns(size: iced::Size) -> usize {
+    const FAMILY_CARD: f32 = 256.;
+    // Width left for the gallery: the window minus the sidebar and the page's
+    // 16 px gutters, floored at the minimum client width.
+    let content = (size.width - SIDEBAR_WIDTH as f32 - 32.).max(320.);
+    let fit = (content + INSET as f32) / (FAMILY_CARD + INSET as f32);
+    // Never more columns than there are families, or the row would end early
+    // and leave a dead gap at the right edge of a very wide window.
+    let families = crate::catalog::families().count().max(2);
+    (fit.floor() as usize).clamp(2, families)
 }
 
 /// The Home hero band in logical pixels: full width beside the sidebar and
@@ -304,4 +315,34 @@ pub fn shell(state: &State, arrival: f32, hero: Option<image::Handle>) -> View {
         }
     }
     layers.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn columns(width: f32) -> usize {
+        version_columns(iced::Size::new(width, 720.))
+    }
+
+    #[test]
+    fn version_columns_follow_the_window_width_up_to_the_family_count() {
+        let families = crate::catalog::families().count().max(2);
+        // The minimum client width keeps the compact two-column row.
+        assert_eq!(columns(640.), 2);
+        // The opening size keeps the three columns it had before the gallery
+        // became full width.
+        assert_eq!(columns(1120.), 3);
+        // Wider windows gain columns, but never past the number of cards, so
+        // a very wide row cannot end early and leave a dead gap at the right.
+        assert!(columns(1920.) > columns(1120.));
+        assert!(columns(3840.) <= families);
+        // Widening the window never removes a column.
+        let mut previous = 0;
+        for width in (640..=3840).step_by(80) {
+            let now = columns(width as f32);
+            assert!(now >= previous, "columns shrank at {width} px");
+            previous = now;
+        }
+    }
 }

@@ -125,38 +125,42 @@ pub(super) fn view(state: &State) -> View {
         .width(Fill)
         .style(|_| surface(CARD, EDGE, 12.));
     container(column![bold(title, 32), text(description).color(MUTED), panel].spacing(INSET))
-        .max_width(940)
         .padding([24, 16])
-        .center_x(Fill)
+        .width(Fill)
         .into()
 }
 
 /// The version families as cover cards with their identity printed over the
 /// artwork, laid straight on the window background like Accounts.
 fn versions(state: &State) -> View {
-    let columns = version_columns(state.compact);
+    let columns = version_columns(state.size);
     let cards: Vec<View> = crate::catalog::families()
         .enumerate()
         .map(|(index, entry)| version_card(state, index, entry))
         .collect();
     let mut grid = column![].spacing(INSET);
-    let mut cards = cards.into_iter().peekable();
-    while cards.peek().is_some() {
+    let total = cards.len();
+    let mut cards = cards.into_iter();
+    let mut drawn = 0;
+    while drawn < total {
+        // Cards stay flush left: a short last row keeps its slack at the end,
+        // so every row starts at the same left edge.
+        let take = (total - drawn).min(columns);
         let mut card_row = row![].spacing(INSET);
-        for _ in 0..columns {
+        for _ in 0..take {
             card_row = card_row.push(
                 cards
                     .next()
                     .unwrap_or_else(|| Space::new().width(Fill).into()),
             );
         }
+        for _ in 0..columns - take {
+            card_row = card_row.push(Space::new().width(Fill));
+        }
         grid = grid.push(card_row);
+        drawn += take;
     }
-    container(grid)
-        .max_width(940)
-        .padding([24, 16])
-        .center_x(Fill)
-        .into()
+    container(grid).padding([24, 16]).width(Fill).into()
 }
 
 /// One family card: the cover art fills the box, the release number and name

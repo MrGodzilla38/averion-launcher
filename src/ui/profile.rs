@@ -49,11 +49,7 @@ pub(super) fn view(state: &State) -> View {
     content = content.push(separator());
     content = content.push(gallery(state));
 
-    container(content)
-        .max_width(940)
-        .padding([24, 16])
-        .center_x(Fill)
-        .into()
+    container(content).padding([24, 16]).width(Fill).into()
 }
 
 /// True while a dialog covers the page, so the page stops repeating what the

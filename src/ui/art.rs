@@ -8,6 +8,10 @@ use std::sync::OnceLock;
 
 pub struct Art {
     pub card: Handle,
+    /// `card` with antialiased rounded corners baked into its pixels, for the
+    /// Versions gallery. `iced_tiny_skia` ignores `Image::border_radius`, so
+    /// the widget property alone never rounds a cover.
+    pub rounded: Handle,
     /// Raw 320 × 180 plane behind `card`, for one-off rescaling.
     pub pixels: &'static [u8],
 }
@@ -20,10 +24,49 @@ macro_rules! cover {
                 &include_bytes!(concat!("../../assets/version-covers/", $version, ".rgba"))[..];
             Art {
                 card: Handle::from_rgba(320, 180, pixels),
+                rounded: Handle::from_rgba(320, 180, round_corners(pixels)),
                 pixels,
             }
         })
     }};
+}
+
+/// Corner radius baked into [`Art::rounded`], in plane pixels. The Versions
+/// card stretches this 320 × 180 plane by about 0.85 at the default window
+/// size, so 14 plane pixels read as the 12 px corner the design asks for.
+const CARD_CORNER: u32 = 14;
+
+/// A copy of a cover plane whose four corners are cut with a one-pixel
+/// antialiased arc. Only alpha changes, so the colour data stays identical to
+/// the unmasked `card` plane.
+fn round_corners(pixels: &[u8]) -> Vec<u8> {
+    const WIDTH: u32 = 320;
+    const HEIGHT: u32 = 180;
+    debug_assert_eq!(pixels.len(), (WIDTH * HEIGHT * 4) as usize);
+    let mut out = pixels.to_vec();
+    let radius = CARD_CORNER as f32;
+    let (right, bottom) = (WIDTH as f32 - radius, HEIGHT as f32 - radius);
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            // Only the four corner squares change; every other pixel keeps
+            // its full alpha and is skipped.
+            let (cx, cy) = match (px < radius, py < radius, px > right, py > bottom) {
+                (true, true, _, _) => (radius, radius),
+                (_, true, true, _) => (right, radius),
+                (true, _, _, true) => (radius, bottom),
+                (_, _, true, true) => (right, bottom),
+                _ => continue,
+            };
+            let distance = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt();
+            // Opaque inside the arc, transparent outside, one soft pixel
+            // between them so the corner does not stair-step.
+            let coverage = (radius - distance + 0.5).clamp(0., 1.);
+            let alpha = ((y * WIDTH + x) * 4 + 3) as usize;
+            out[alpha] = (f32::from(out[alpha]) * coverage) as u8;
+        }
+    }
+    out
 }
 
 pub fn version_art(version: &str) -> &'static Art {
@@ -448,7 +491,7 @@ fn portrait_handle(portrait: &tiny_skia::Pixmap) -> Handle {
 
 #[cfg(test)]
 mod tests {
-    use super::{SvgIcon, halve, svg_source};
+    use super::{SvgIcon, halve, round_corners, svg_source};
 
     #[test]
     fn bundled_svg_icons_parse_and_render_visible_pixels() {
@@ -497,5 +540,31 @@ mod tests {
 
         let src = [10, 20, 30, 0, 10, 20, 30, 0, 10, 20, 30, 0, 10, 20, 30, 0];
         assert_eq!(halve(&src, 2), vec![0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn rounded_cover_plane_cuts_only_the_four_corners() {
+        // A flat opaque plane: the mask clears the corner tips, keeps the
+        // centre and the middle of every edge opaque, and touches only alpha.
+        let plane = [10u8, 20, 30, 255].repeat((320 * 180) as usize);
+        let masked = round_corners(&plane);
+        assert_eq!(masked.len(), plane.len());
+        let alpha = |x: u32, y: u32| masked[((y * 320 + x) * 4 + 3) as usize];
+
+        assert_eq!(alpha(0, 0), 0);
+        assert_eq!(alpha(319, 0), 0);
+        assert_eq!(alpha(0, 179), 0);
+        assert_eq!(alpha(319, 179), 0);
+
+        assert_eq!(alpha(160, 90), 255);
+        assert_eq!(alpha(160, 0), 255);
+        assert_eq!(alpha(0, 90), 255);
+        assert_eq!(alpha(319, 90), 255);
+
+        // The arc has a soft edge instead of a hard step.
+        assert!(alpha(0, 13) > 0 && alpha(0, 13) < 255);
+
+        // Colour channels are never rewritten, only alpha is.
+        assert_eq!(&masked[..3], &[10u8, 20, 30][..]);
     }
 }

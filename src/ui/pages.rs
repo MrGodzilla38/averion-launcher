@@ -1,6 +1,13 @@
 use super::*;
 use iced::widget::column;
 
+/// Corner radius of a Versions family card, in logical pixels. The fade
+/// behind the identity text and the button's hover/selected frame use it
+/// directly; the cover art carries the same radius baked into its pixels
+/// (see [`art::CARD_CORNER`]), because the renderer drops the widget
+/// property. All three therefore read as one rounded shape.
+const CARD_RADIUS: f32 = 12.;
+
 /// Announcements the launcher actually has: the two standing empty states,
 /// with the pending client update first when GitHub reported one.
 pub(super) fn headlines(
@@ -169,11 +176,13 @@ fn versions(state: &State) -> View {
 fn version_card(state: &State, index: usize, entry: &'static crate::catalog::Version) -> View {
     let selected = entry.cover == VERSIONS[state.selected].cover;
     let compact = state.compact;
-    let cover = image(art::version_art(entry.cover).card.clone())
+    // The corner radius comes from the masked plane: the tiny-skia renderer
+    // ignores `Image::border_radius`, so the widget property alone would
+    // leave the cover square.
+    let cover = image(art::version_art(entry.cover).rounded.clone())
         .width(Fill)
         .height(if compact { 102 } else { 148 })
-        .content_fit(ContentFit::Fill)
-        .border_radius(6);
+        .content_fit(ContentFit::Fill);
     // The Home hero's upward fade keeps the identity legible on bright art.
     let fade = iced::gradient::Linear::new(iced::Degrees(180.))
         .add_stop(0.4, BASE.scale_alpha(0.))
@@ -197,7 +206,7 @@ fn version_card(state: &State, index: usize, entry: &'static crate::catalog::Ver
     .style(move |_| container::Style {
         background: Some(fade.into()),
         border: iced::Border {
-            radius: 6.0.into(),
+            radius: CARD_RADIUS.into(),
             ..Default::default()
         },
         ..Default::default()
@@ -218,7 +227,15 @@ fn version_card(state: &State, index: usize, entry: &'static crate::catalog::Ver
                 .align_y(Alignment::Start),
         );
     }
+    // The button frame follows the same radius, so the hover and selected
+    // outlines wrap the rounded art instead of squaring off its corners.
+    let focused = focus_ring(state, Control::VersionFamily(index));
     action(state, Control::VersionFamily(index), layers, selected)
+        .style(move |_, status| {
+            let mut style = control(selected, focused, status);
+            style.border.radius = CARD_RADIUS.into();
+            style
+        })
         .width(Fill)
         .into()
 }

@@ -30,6 +30,7 @@ Use the platform sans-serif resolved by Iced's system font stack. Segoe UI on Wi
 | Card heading | 18 / 22 | Bold (700) |
 | Info-bar value | 17 / 22 | Bold (700) |
 | Hero description / launch label | 23 / 28 tall, 18 / 24 compact | Medium (500), Minecraft font |
+| Family card identity | 32 cover, 20 title (26 / 16 compact) | Medium (500), Minecraft font |
 | Body / secondary button | 15 / 22 | Regular (400) |
 | Metadata, source, type and session labels | 13 / 18 | Regular or medium |
 | Uppercase labels and section tags | 11 / 14 | Medium (500) |
@@ -42,13 +43,14 @@ Use one 24-unit outline icon family with approximately 2-unit strokes. Render na
 
 | Component | Geometry, state and behavior |
 |---|---|
-| Window chrome | Undecorated Iced window; header is a draggable 80 px strip, sidebar is a fixed 212 px rail. Header carries the three window glyphs and, on Accounts, the Profile page title. |
+| Window chrome | Undecorated Iced window; header is a draggable 80 px strip, sidebar is a fixed 212 px rail. Header carries the three window glyphs and, on Accounts and Versions, the page title (Profile and Versions) at the left. |
 | Sidebar | 212 px rail: 80 px brand block, then 44 px nav pills (36 px in compact mode) inset 12 px and grouped by a divider under a `MORE` tag. Selected pill is `#1D2D46` with a 3 px blue rail on its left edge; brand, nav icons and footer text share one 27 px column. Footer carries the logo and `Averion Launcher v0.1.0` inside a bordered `#182336` card. |
 | Hero | Full-bleed cover upscaled to the card plane, a bottom-up dark scrim, and a content column pinned to the bottom. Height is derived from the window so the whole dashboard fits: `clamp(window − header − lower, 260, 560)`. Tall mode (≥ 400 px) uses 80/23 px type; compact uses 46/18 px. |
 | Launch | Split control: a Minecraft-font `PLAY`/`DOWNLOAD`/`INSTALLING`/`RUNNING`/`LOADING`/`REPAIR` button plus a 52 px chevron that opens the version preview. Below it, a status line, a progress bar, `CANCEL`/`RETRY` and the F1 disclosure. |
 | Info bar | 100 px, three equal sections split by 1 px rules: Account, Java Runtime, Latest News. Icon, uppercase label, value and kind. |
 | Dashboard | Two cards, 62 / 38 width share, 20 px gap, 212 px tall: Latest Versions (5 family tiles, selected gets a blue border and a Fabric badge) and Announcements (grass glyph, source, body). |
 | Profile | No outer card: the title lives in the header and one Create account button opens a popup menu for Microsoft sign-in, device-code sign-in and an offline profile; each entry then opens its detail form as a 440 px centred dialog on a dimmed backdrop (the offline dialog's backdrop press closes it, sign-in dialogs rely on explicit cancel controls). Saved accounts appear as a row of equal 176 px skin tiles carrying bust, name, type and a cyan Active tag, plus a corner remove control. Disabled sign-in keeps its written reason. |
+| Versions | No outer card: the title lives in the header and the family gallery runs directly on the window background. Each family card is its cover art with the release number and name printed over a bottom-up dark fade in the Minecraft font, a cyan Selected badge at the top corner of the current family, and the standard button press and focus states. Activating a card still opens the centred release picker. |
 | Empty state | In the affected region, one sentence identifying what is absent. Add one available recovery action only if meaningful. Maintain the slot for the version stage or announcement row. |
 
 **Input rules.** Use logical reading order, Tab and Shift+Tab in both directions, Enter/Space on actionable controls and Escape for transient UI. A pointer press cancels when released outside. Prevent double activation while work is pending. Keep labels visible in compact layouts or expose them in the keyboard-operable More list. Disabled controls do not dispatch actions or take a tab stop. Show the reason in normal reading order. Selected, pressed and focused are independent states. Errors do not steal focus on background completion. After explicit navigation, focus the new page heading or first relevant control. Preserve F1 on Home.

@@ -20,6 +20,12 @@ const BRAND_FONT: Font = Font {
     weight: iced::font::Weight::Bold,
     ..Font::with_name("Minecraft")
 };
+/// The Minecraft pixel font at its display weight, used for release identity
+/// over artwork (the Home hero number and the Versions cards).
+const MINECRAFT_FONT: Font = Font {
+    weight: iced::font::Weight::Medium,
+    ..Font::with_name("Minecraft")
+};
 
 pub fn version_columns(compact: bool) -> usize {
     if compact { 2 } else { 3 }
@@ -213,12 +219,12 @@ fn header(state: &State) -> View {
     ]
     .spacing(4)
     .align_y(Alignment::Center);
-    // The Accounts page keeps its page name in the title bar, since the page
-    // body no longer carries a heading of its own.
-    let leading: View = if state.page == Page::Accounts {
-        bold("Profile", 20).into()
-    } else {
-        Space::new().into()
+    // The Accounts and Versions pages keep their page name in the title bar,
+    // since the page body no longer carries a heading of its own.
+    let leading: View = match state.page {
+        Page::Accounts => bold("Profile", 20).into(),
+        Page::Versions => bold("Versions", 20).into(),
+        _ => Space::new().into(),
     };
     let content = row![leading, Space::new().width(Fill), controls]
         .spacing(8)

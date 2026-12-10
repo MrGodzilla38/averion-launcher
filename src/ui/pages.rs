@@ -42,56 +42,9 @@ pub(super) fn sources(state: &State) -> View {
 
 pub(super) fn view(state: &State) -> View {
     let (title, description, content): (_, _, View) = match state.page {
-        Page::Versions => {
-            let columns = version_columns(state.compact);
-            let cards = crate::catalog::families().enumerate().map(|(i, entry)| {
-                let selected = entry.cover == VERSIONS[state.selected].cover;
-                let cover = image(art::version_art(entry.cover).card.clone())
-                    .width(Fill)
-                    .height(if state.compact { 102 } else { 148 })
-                    .content_fit(ContentFit::Fill)
-                    .border_radius(6);
-                action(
-                    state,
-                    Control::VersionFamily(i),
-                    column![
-                        cover,
-                        row![
-                            bold(entry.cover, 20),
-                            Space::new().width(Fill),
-                            text(if selected { "Selected" } else { "" })
-                                .size(13)
-                                .color(CYAN)
-                        ]
-                        .align_y(Alignment::Center),
-                        text(entry.title).size(15)
-                    ]
-                    .spacing(6),
-                    selected,
-                )
-                .width(Fill)
-                .into()
-            });
-            let cards: Vec<View> = cards.collect();
-            let mut grid = column![].spacing(INSET);
-            let mut cards = cards.into_iter().peekable();
-            while cards.peek().is_some() {
-                let mut card_row = row![].spacing(INSET);
-                for _ in 0..columns {
-                    card_row = card_row.push(
-                        cards
-                            .next()
-                            .unwrap_or_else(|| Space::new().width(Fill).into()),
-                    );
-                }
-                grid = grid.push(card_row);
-            }
-            (
-                "Versions",
-                "Choose a version family to see its releases.",
-                grid.into(),
-            )
-        }
+        // Accounts and Versions carry their page name in the window header,
+        // so each lays out its own body without the shared heading and panel.
+        Page::Versions => return versions(state),
         Page::Mods => (
             "Mods",
             "Manage Fabric mods for the selected Minecraft release.",
@@ -177,6 +130,95 @@ pub(super) fn view(state: &State) -> View {
         .center_x(Fill)
         .into()
 }
+
+/// The version families as cover cards with their identity printed over the
+/// artwork, laid straight on the window background like Accounts.
+fn versions(state: &State) -> View {
+    let columns = version_columns(state.compact);
+    let cards: Vec<View> = crate::catalog::families()
+        .enumerate()
+        .map(|(index, entry)| version_card(state, index, entry))
+        .collect();
+    let mut grid = column![].spacing(INSET);
+    let mut cards = cards.into_iter().peekable();
+    while cards.peek().is_some() {
+        let mut card_row = row![].spacing(INSET);
+        for _ in 0..columns {
+            card_row = card_row.push(
+                cards
+                    .next()
+                    .unwrap_or_else(|| Space::new().width(Fill).into()),
+            );
+        }
+        grid = grid.push(card_row);
+    }
+    container(grid)
+        .max_width(940)
+        .padding([24, 16])
+        .center_x(Fill)
+        .into()
+}
+
+/// One family card: the cover art fills the box, the release number and name
+/// sit on a bottom-up fade in the Minecraft font, and the selected family is
+/// tagged in cyan at the top corner.
+fn version_card(state: &State, index: usize, entry: &'static crate::catalog::Version) -> View {
+    let selected = entry.cover == VERSIONS[state.selected].cover;
+    let compact = state.compact;
+    let cover = image(art::version_art(entry.cover).card.clone())
+        .width(Fill)
+        .height(if compact { 102 } else { 148 })
+        .content_fit(ContentFit::Fill)
+        .border_radius(6);
+    // The Home hero's upward fade keeps the identity legible on bright art.
+    let fade = iced::gradient::Linear::new(iced::Degrees(180.))
+        .add_stop(0.4, BASE.scale_alpha(0.))
+        .add_stop(1., BASE.scale_alpha(0.9));
+    let label = container(
+        column![
+            text(entry.cover)
+                .size(if compact { 26 } else { 32 })
+                .font(MINECRAFT_FONT),
+            text(entry.title)
+                .size(if compact { 16 } else { 20 })
+                .font(MINECRAFT_FONT),
+        ]
+        .spacing(3),
+    )
+    .width(Fill)
+    .height(Fill)
+    .padding(if compact { [8, 10] } else { [10, 12] })
+    .align_x(Alignment::Start)
+    .align_y(Alignment::End)
+    .style(move |_| container::Style {
+        background: Some(fade.into()),
+        border: iced::Border {
+            radius: 6.0.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let mut layers = stack![cover, label];
+    if selected {
+        // The badge pill matches the Home tile's selected treatment, so the
+        // tag stays legible over any cover art.
+        let badge = container(text("Selected").size(12).color(CYAN))
+            .padding([3, 9])
+            .style(|_| surface(SELECTED, BLUE, 100.));
+        layers = layers.push(
+            container(badge)
+                .width(Fill)
+                .height(Fill)
+                .padding([8, 10])
+                .align_x(Alignment::End)
+                .align_y(Alignment::Start),
+        );
+    }
+    action(state, Control::VersionFamily(index), layers, selected)
+        .width(Fill)
+        .into()
+}
+
 fn mods(state: &State) -> View {
     let version = VERSIONS[state.selected].id;
     let installed = state.installed.contains(version);

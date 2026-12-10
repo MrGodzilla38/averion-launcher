@@ -2,11 +2,6 @@ use super::*;
 use crate::{app::installation::Installation, download::Stage};
 use iced::widget::{column, progress_bar};
 
-const MINECRAFT_FONT: iced::Font = iced::Font {
-    weight: iced::font::Weight::Medium,
-    ..iced::Font::with_name("Minecraft")
-};
-
 /// Shared height of the two dashboard cards, in logical pixels.
 const CARD_HEIGHT: u32 = 212;
 const CARD_PADDING: u16 = 16;

@@ -37,10 +37,16 @@ fn vault_error(error: keyring_core::Error) -> Error {
 
 impl Vault for Native {
     fn read(&self, uuid: &str) -> Result<Zeroizing<String>, Error> {
-        entry(uuid)?
-            .get_password()
-            .map(Zeroizing::new)
-            .map_err(vault_error)
+        let secret = entry(uuid)?.get_secret().map_err(vault_error)?;
+        match String::from_utf8(secret) {
+            Ok(text) => Ok(Zeroizing::new(text)),
+            Err(error) => {
+                // The credential holds something other than UTF-8; drop the
+                // rejected bytes zeroized instead of leaving them on the heap.
+                let _unreadable = Zeroizing::new(error.into_bytes());
+                Err(Error::VaultCorrupt)
+            }
+        }
     }
 
     fn write(&self, uuid: &str, refresh: &str) -> Result<(), Error> {
@@ -74,5 +80,23 @@ mod tests {
         cleanup.unwrap();
         assert_eq!(value.unwrap().as_str(), "synthetic-test-credential");
         assert!(matches!(vault.read(&user), Err(Error::SignInAgain)));
+    }
+}
+#[cfg(all(test, target_os = "windows"))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn native_windows_vault_round_trip_preserves_live_prefix() {
+        let mut nonce = [0; 8];
+        getrandom::fill(&mut nonce).unwrap();
+        let uuid = format!("averion-test-{:016x}", u64::from_ne_bytes(nonce));
+        let vault = Native;
+        vault.write(&uuid, "live:synthetic-refresh-token").unwrap();
+        let value = vault.read(&uuid);
+        let cleanup = vault.remove(&uuid);
+        cleanup.unwrap();
+        assert_eq!(value.unwrap().as_str(), "live:synthetic-refresh-token");
+        assert!(matches!(vault.read(&uuid), Err(Error::SignInAgain)));
     }
 }

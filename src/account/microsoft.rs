@@ -110,6 +110,7 @@ pub enum Error {
     SignInAgain,
     VaultUnavailable,
     VaultCapacity,
+    VaultCorrupt,
     AccountFile(io::ErrorKind),
     Worker,
 }
@@ -225,6 +226,9 @@ impl fmt::Display for Error {
             Self::VaultCapacity => {
                 f.write_str("The OS credential store could not fit the Microsoft refresh token.")
             }
+            Self::VaultCorrupt => f.write_str(
+                "Saved Microsoft sign-in data could not be read. Sign in again in Accounts.",
+            ),
             Self::AccountFile(kind) => write!(f, "Could not update saved accounts ({kind})."),
             Self::Worker => f.write_str("Could not finish the account operation."),
         }

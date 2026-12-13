@@ -5,9 +5,95 @@ use reqwest::{StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Cursor, path::Path, time::Duration};
-use tiny_skia::{IntSize, Pixmap};
 
 const SKIN_CACHE_AGE: Duration = Duration::from_secs(60 * 60);
+
+pub(crate) struct Bitmap {
+    width: u32,
+    height: u32,
+    data: Vec<u8>,
+}
+
+impl Bitmap {
+    pub(crate) fn new(width: u32, height: u32) -> Option<Self> {
+        let len = usize::try_from(width)
+            .ok()?
+            .checked_mul(usize::try_from(height).ok()?)?
+            .checked_mul(4)?;
+        if width == 0 || height == 0 {
+            return None;
+        }
+        Some(Self {
+            width,
+            height,
+            data: vec![0; len],
+        })
+    }
+
+    pub(crate) fn from_vec(data: Vec<u8>, width: u32, height: u32) -> Option<Self> {
+        let len = usize::try_from(width)
+            .ok()?
+            .checked_mul(usize::try_from(height).ok()?)?
+            .checked_mul(4)?;
+        if width == 0 || height == 0 || data.len() != len {
+            return None;
+        }
+        Some(Self {
+            width,
+            height,
+            data,
+        })
+    }
+
+    pub(crate) fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub(crate) fn height(&self) -> u32 {
+        self.height
+    }
+
+    pub(crate) fn data(&self) -> &[u8] {
+        &self.data
+    }
+
+    pub(crate) fn data_mut(&mut self) -> &mut [u8] {
+        &mut self.data
+    }
+
+    pub(crate) fn fill(&mut self, rgba: [u8; 4]) {
+        let [r, g, b, a] = rgba;
+        let alpha = u16::from(a);
+        let pixel = [
+            ((u16::from(r) * alpha + 127) / 255) as u8,
+            ((u16::from(g) * alpha + 127) / 255) as u8,
+            ((u16::from(b) * alpha + 127) / 255) as u8,
+            a,
+        ];
+        for chunk in self.data.as_chunks_mut::<4>().0 {
+            chunk.copy_from_slice(&pixel);
+        }
+    }
+
+    pub(crate) fn crop(&self, x: u32, y: u32, width: u32, height: u32) -> Option<Self> {
+        let end_x = x.checked_add(width)?;
+        let end_y = y.checked_add(height)?;
+        if end_x > self.width || end_y > self.height {
+            return None;
+        }
+        let mut out = Self::new(width, height)?;
+        let src_stride = self.width as usize * 4;
+        let dst_stride = width as usize * 4;
+        let x_offset = x as usize * 4;
+        for row in 0..height as usize {
+            let src_start = (y as usize + row) * src_stride + x_offset;
+            let dst_start = row * dst_stride;
+            out.data[dst_start..dst_start + dst_stride]
+                .copy_from_slice(&self.data[src_start..src_start + dst_stride]);
+        }
+        Some(out)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -16,7 +102,7 @@ pub enum Error {
 }
 
 pub(crate) struct Skin {
-    pub texture: Pixmap,
+    pub texture: Bitmap,
     pub slim: bool,
 }
 
@@ -267,7 +353,7 @@ fn skin_texture(bytes: &[u8], expected_id: &str) -> Result<(Url, [u8; 32], bool)
     ))
 }
 
-fn decode(bytes: &[u8]) -> Result<Pixmap, Error> {
+fn decode(bytes: &[u8]) -> Result<Bitmap, Error> {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     decoder.set_limits(png::Limits { bytes: 256 * 1024 });
     decoder.set_ignore_text_chunk(true);
@@ -299,8 +385,7 @@ fn decode(bytes: &[u8]) -> Result<Pixmap, Error> {
             .extend([r, g, b].map(|ink| ((u16::from(ink) * u16::from(a) + 127) / 255) as u8));
         premultiplied.push(a);
     }
-    let size = IntSize::from_wh(frame.width, frame.height).ok_or(Error::Unavailable)?;
-    Pixmap::from_vec(premultiplied, size).ok_or(Error::Unavailable)
+    Bitmap::from_vec(premultiplied, frame.width, frame.height).ok_or(Error::Unavailable)
 }
 
 #[cfg(test)]

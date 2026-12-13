@@ -12,7 +12,7 @@ Add core modules as domain behavior arrives. Keep version resolution, runtime ma
 
 ## Renderer and dependencies
 
-Iced 0.14.0 and tiny-skia are the direct UI dependencies. Iced's upstream release declares Rust 1.88 and MIT licensing and supports Linux and Windows. Cargo.lock records exact transitive versions. Upstream ships two native renderers. Both are maintained in the Iced project. [Released crate](https://docs.rs/crate/iced/0.14.0) · [Release feature definitions](https://github.com/iced-rs/iced/blob/0.14.0/Cargo.toml)
+Iced 0.14.0 is the direct UI dependency. Iced's upstream release declares Rust 1.88 and MIT licensing and supports Linux and Windows. Cargo.lock records exact transitive versions. Upstream ships two native renderers. Both are maintained in the Iced project. [Released crate](https://docs.rs/crate/iced/0.14.0) · [Release feature definitions](https://github.com/iced-rs/iced/blob/0.14.0/Cargo.toml)
 
 | Decision factor | tiny-skia | wgpu |
 |---|---|---|
@@ -21,9 +21,9 @@ Iced 0.14.0 and tiny-skia are the direct UI dependencies. Iced's upstream releas
 | Compatibility | Software rasterization works without an application-level graphics API device. A functioning window system is still required. | Requires a compatible backend and driver, such as Vulkan on Linux or Direct3D 12 on Windows. Software adapters depend on the host. |
 | Build | Includes the software rasterizer and presentation glue | Adds the GPU abstraction, shader machinery and enabled native backends |
 
-Use tiny-skia alone for the native artwork, text and controls. This removes the need to initialize a compatible GPU adapter. The choice follows the hardware compatibility requirement. Comparative CPU, GPU and memory costs have yet to be benchmarked.
+Use `wgpu` for the native artwork, text and controls. This moves rendering onto the GPU backend (Vulkan, Direct3D 12, or OpenGL depending on host drivers) and removes the direct `tiny-skia` dependency from the application crate.
 
-Enabled Iced features are `tiny-skia`, `wayland`, `x11` and `tokio`, plus `image-without-codecs` for bundled raw pixel plates. Iced's Tokio executor runs Reqwest and the download tasks in one runtime. OS window handling comes through winit 0.30.13, CPU rendering through iced_tiny_skia 0.14.1 and tiny-skia 0.11.4, presentation through softbuffer 0.4.8, and font selection/shaping through cosmic-text 0.15.0. Platform-specific dependencies can be inspected with `cargo tree --locked --target x86_64-pc-windows-msvc` or the Linux GNU target.
+Enabled Iced features are `wgpu`, `wayland`, `x11`, `svg` and `tokio`, plus `image-without-codecs` for bundled raw pixel plates. Iced's Tokio executor runs Reqwest and the download tasks in one runtime. OS window handling comes through winit 0.30.13, GPU rendering through `iced_wgpu` 0.14.0 and `wgpu`, and font selection/shaping through cosmic-text 0.15.0. Platform-specific dependencies can be inspected with `cargo tree --locked --target x86_64-pc-windows-msvc` or the Linux GNU target.
 
 ## Managed data directory
 

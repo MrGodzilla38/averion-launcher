@@ -112,7 +112,7 @@ pub(super) fn view(state: &State) -> View {
                         text(concat!(
                             "Version ",
                             env!("CARGO_PKG_VERSION"),
-                            "  ·  Rust / Iced  ·  tiny-skia"
+                            "  ·  Rust / Iced  ·  wgpu"
                         ))
                         .size(15)
                         .color(SUB)

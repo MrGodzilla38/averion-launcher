@@ -1,17 +1,14 @@
 use super::{Handle, PORTRAIT_HEIGHT, PORTRAIT_WIDTH, finish_portrait};
-use crate::account::skin::Skin;
-use tiny_skia::{IntRect, Pixmap, PixmapPaint, Transform};
+use crate::account::skin::{Bitmap, Skin};
 
-/// The fixed-size bust every account picture is drawn from: the same crop for
-/// the Home info bar and the Accounts tiles.
 #[derive(Clone, Debug)]
 pub struct Portrait {
     pub(crate) bust: Handle,
 }
 
 pub(super) fn fallback_portrait() -> Portrait {
-    let mut texture = Pixmap::new(64, 32).unwrap();
-    texture.fill(tiny_skia::Color::from_rgba8(66, 122, 150, 255));
+    let mut texture = Bitmap::new(64, 32).unwrap();
+    texture.fill([66, 122, 150, 255]);
     portrait(&Skin {
         texture,
         slim: false,
@@ -19,18 +16,22 @@ pub(super) fn fallback_portrait() -> Portrait {
 }
 
 pub(crate) fn portrait(skin: &Skin) -> Portrait {
-    let mut portrait = Pixmap::new(PORTRAIT_WIDTH, PORTRAIT_HEIGHT).unwrap();
+    let mut portrait = Bitmap::new(PORTRAIT_WIDTH, PORTRAIT_HEIGHT).unwrap();
     let modern = skin.texture.height() == 64;
-    // Legacy skins can fill the unused hat area with opaque pixels. Minecraft
-    // treats that block as empty unless it contains transparency.
     let has_hat = modern
         || skin
             .texture
-            .pixels()
-            .as_chunks::<64>()
+            .data()
+            .as_chunks::<{ 64 * 4 }>()
             .0
             .iter()
-            .any(|row| row[32..].iter().any(|pixel| pixel.alpha() < 128));
+            .any(|row| {
+                row[32 * 4..]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[3] < 128)
+            });
     let arm = if skin.slim { 3 } else { 4 };
     let left_arm = Part {
         origin: [4., 8., -2.],
@@ -56,7 +57,6 @@ pub(crate) fn portrait(skin: &Skin) -> Portrait {
         uv: (0, 0),
         mirrored: false,
     };
-    // The camera faces the character's left side, so the right arm sits far.
     let far_arm = (right_arm, modern.then_some((40, 32)));
     let torso = (torso, modern.then_some((16, 32)));
     let near_arm = (left_arm, modern.then_some((48, 48)));
@@ -64,10 +64,145 @@ pub(crate) fn portrait(skin: &Skin) -> Portrait {
         part.draw(&mut portrait, &skin.texture, clothing);
     }
     let portrait = finish_portrait(portrait);
-    // The bust crop: head and shoulders, fading into the window at its base.
-    let bounds = IntRect::from_xywh(45, 44, 230, 246).unwrap();
     Portrait {
-        bust: super::portrait_handle(&portrait.clone_rect(bounds).unwrap()),
+        bust: super::portrait_handle(&portrait.crop(45, 44, 230, 246).unwrap()),
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Affine {
+    sx: f32,
+    ky: f32,
+    kx: f32,
+    sy: f32,
+    tx: f32,
+    ty: f32,
+}
+
+impl Affine {
+    fn from_row(sx: f32, ky: f32, kx: f32, sy: f32, tx: f32, ty: f32) -> Self {
+        Self {
+            sx,
+            ky,
+            kx,
+            sy,
+            tx,
+            ty,
+        }
+    }
+
+    fn from_scale(sx: f32, sy: f32) -> Self {
+        Self::from_row(sx, 0., 0., sy, 0., 0.)
+    }
+
+    fn post_translate(mut self, dx: f32, dy: f32) -> Self {
+        self.tx += dx;
+        self.ty += dy;
+        self
+    }
+
+    fn post_concat(self, next: Self) -> Self {
+        Self {
+            sx: next.sx * self.sx + next.kx * self.ky,
+            ky: next.ky * self.sx + next.sy * self.ky,
+            kx: next.sx * self.kx + next.kx * self.sy,
+            sy: next.ky * self.kx + next.sy * self.sy,
+            tx: next.sx * self.tx + next.kx * self.ty + next.tx,
+            ty: next.ky * self.tx + next.sy * self.ty + next.ty,
+        }
+    }
+
+    fn map(self, x: f32, y: f32) -> (f32, f32) {
+        (
+            self.sx * x + self.kx * y + self.tx,
+            self.ky * x + self.sy * y + self.ty,
+        )
+    }
+
+    fn invert(self) -> Option<Self> {
+        let det = self.sx * self.sy - self.kx * self.ky;
+        if det.abs() <= 1e-6 {
+            return None;
+        }
+        let inv = 1. / det;
+        let sx = self.sy * inv;
+        let ky = -self.ky * inv;
+        let kx = -self.kx * inv;
+        let sy = self.sx * inv;
+        Some(Self {
+            sx,
+            ky,
+            kx,
+            sy,
+            tx: -(sx * self.tx + kx * self.ty),
+            ty: -(ky * self.tx + sy * self.ty),
+        })
+    }
+}
+
+fn draw_transformed(dst: &mut Bitmap, src: &Bitmap, transform: Affine) {
+    let Some(inv) = transform.invert() else {
+        return;
+    };
+    let (sw, sh) = (src.width() as f32, src.height() as f32);
+    let corners = [
+        transform.map(0., 0.),
+        transform.map(sw, 0.),
+        transform.map(0., sh),
+        transform.map(sw, sh),
+    ];
+    let min_x = corners
+        .iter()
+        .map(|(x, _)| *x)
+        .fold(f32::INFINITY, f32::min)
+        .floor()
+        .max(0.) as u32;
+    let max_x = corners
+        .iter()
+        .map(|(x, _)| *x)
+        .fold(f32::NEG_INFINITY, f32::max)
+        .ceil()
+        .min(dst.width() as f32)
+        .max(0.) as u32;
+    let min_y = corners
+        .iter()
+        .map(|(_, y)| *y)
+        .fold(f32::INFINITY, f32::min)
+        .floor()
+        .max(0.) as u32;
+    let max_y = corners
+        .iter()
+        .map(|(_, y)| *y)
+        .fold(f32::NEG_INFINITY, f32::max)
+        .ceil()
+        .min(dst.height() as f32)
+        .max(0.) as u32;
+
+    let src_width = src.width() as usize;
+    let dst_width = dst.width() as usize;
+    let src_data = src.data();
+    let dst_data = dst.data_mut();
+    for py in min_y..max_y {
+        for px in min_x..max_x {
+            let (su, sv) = inv.map(px as f32 + 0.5, py as f32 + 0.5);
+            if su < 0. || sv < 0. || su >= sw || sv >= sh {
+                continue;
+            }
+            let sx = su.floor() as usize;
+            let sy = sv.floor() as usize;
+            let s_idx = (sy * src_width + sx) * 4;
+            let sa = src_data[s_idx + 3];
+            if sa == 0 {
+                continue;
+            }
+            let d_idx = (py as usize * dst_width + px as usize) * 4;
+            let inv_sa = 255 - u16::from(sa);
+            for c in 0..4 {
+                let sc = u16::from(src_data[s_idx + c]);
+                let dc = u16::from(dst_data[d_idx + c]);
+                dst_data[d_idx + c] = (sc + (dc * inv_sa + 127) / 255).min(255) as u8;
+            }
+        }
     }
 }
 
@@ -79,10 +214,9 @@ struct Part {
 }
 
 impl Part {
-    fn draw(&self, portrait: &mut Pixmap, atlas: &Pixmap, overlay: Option<(u32, u32)>) {
+    fn draw(&self, portrait: &mut Bitmap, atlas: &Bitmap, overlay: Option<(u32, u32)>) {
         let [x, y, z] = self.origin;
         let [width, height, depth] = self.size;
-        // Left-facing projection: the near side and the front stay visible.
         let (tilt, depth_x) = (1.8, 5.);
         let project = |x, y, z| {
             (
@@ -92,18 +226,16 @@ impl Part {
         };
         let (front_x, front_y) = project(x, y, z);
         let (back_x, back_y) = project(x, y, z + depth as f32);
-        // The side face exposes the atlas column its own orientation needs
-        // while the front keeps its texture orientation.
         let (side_x, side_y) = project(x + width as f32, y, z);
         let side_u = if self.mirrored { 0 } else { depth + width };
-        let side_transform = Transform::from_row(5., -3., 0., 12., side_x, side_y);
+        let side_transform = Affine::from_row(5., -3., 0., 12., side_x, side_y);
         let faces = [
             (
                 depth,
                 0,
                 width,
                 depth,
-                Transform::from_row(12., tilt, -depth_x, 3., back_x, back_y),
+                Affine::from_row(12., tilt, -depth_x, 3., back_x, back_y),
                 255,
             ),
             (side_u, depth, depth, height, side_transform, 176),
@@ -112,13 +244,13 @@ impl Part {
                 depth,
                 width,
                 height,
-                Transform::from_row(12., tilt, 0., 12., front_x, front_y),
+                Affine::from_row(12., tilt, 0., 12., front_x, front_y),
                 228,
             ),
         ];
         for (u, v, width, height, transform, light) in faces {
             let transform = if self.mirrored {
-                Transform::from_scale(-1., 1.)
+                Affine::from_scale(-1., 1.)
                     .post_translate(width as f32, 0.)
                     .post_concat(transform)
             } else {
@@ -128,10 +260,7 @@ impl Part {
                 .into_iter()
                 .filter_map(|(uv, base)| uv.map(|uv| (uv, base)))
             {
-                let bounds =
-                    IntRect::from_xywh((u_start + u) as i32, (v_start + v) as i32, width, height)
-                        .unwrap();
-                let mut face = atlas.clone_rect(bounds).unwrap();
+                let mut face = atlas.crop(u_start + u, v_start + v, width, height).unwrap();
                 for pixel in face.data_mut().as_chunks_mut::<4>().0 {
                     for ink in &mut pixel[..3] {
                         *ink = (u16::from(*ink) * light / 255) as u8;
@@ -140,14 +269,7 @@ impl Part {
                         pixel[3] = 255;
                     }
                 }
-                portrait.draw_pixmap(
-                    0,
-                    0,
-                    face.as_ref(),
-                    &PixmapPaint::default(),
-                    transform,
-                    None,
-                );
+                draw_transformed(portrait, &face, transform);
             }
         }
     }
@@ -157,7 +279,6 @@ impl Part {
 mod tests {
     use super::*;
 
-    /// Maps full-portrait coordinates onto the bust crop the widget shows.
     fn pixel(pixels: &[u8], width: usize, x: usize, y: usize) -> &[u8] {
         let offset = ((y - 44) * width + (x - 45)) * 4;
         &pixels[offset..offset + 4]
@@ -165,7 +286,7 @@ mod tests {
 
     #[test]
     fn paints_the_bust_with_the_front_beside_the_side() {
-        let mut texture = Pixmap::new(64, 64).unwrap();
+        let mut texture = Bitmap::new(64, 64).unwrap();
         for y in 8..16 {
             for x in 8..24 {
                 let color = match x {
@@ -193,8 +314,8 @@ mod tests {
 
     #[test]
     fn fades_the_bust_into_the_window_at_its_base() {
-        let mut texture = Pixmap::new(64, 64).unwrap();
-        texture.fill(tiny_skia::Color::from_rgba8(200, 100, 50, 255));
+        let mut texture = Bitmap::new(64, 64).unwrap();
+        texture.fill([200, 100, 50, 255]);
         let Handle::Rgba { pixels, width, .. } = portrait(&Skin {
             texture,
             slim: false,
@@ -207,15 +328,13 @@ mod tests {
         let alpha = |x: usize, y: usize| pixel(pixels, width, x, y)[3];
         assert_eq!(alpha(160, 100), 255);
         assert!(alpha(160, 220) < 255 && alpha(160, 220) > 0);
-        // The silhouette is gone by the base; only the halo painted behind the
-        // character keeps a trace of alpha there.
         assert!(alpha(160, 288) < 32);
     }
 
     #[test]
     fn opaque_legacy_hat_area_does_not_cover_the_face() {
-        let mut texture = Pixmap::new(64, 32).unwrap();
-        texture.fill(tiny_skia::Color::BLACK);
+        let mut texture = Bitmap::new(64, 32).unwrap();
+        texture.fill([0, 0, 0, 255]);
         for y in 8..16 {
             for x in 8..16 {
                 texture.data_mut()[(y * 64 + x) * 4] = 255;

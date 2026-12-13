@@ -426,66 +426,73 @@ pub fn svg_icon(kind: SvgIcon, size: u32, color: iced::Color) -> svg::Svg<'stati
 const PORTRAIT_WIDTH: u32 = 320;
 const PORTRAIT_HEIGHT: u32 = 400;
 
-fn finish_portrait(mut portrait: tiny_skia::Pixmap) -> tiny_skia::Pixmap {
-    use tiny_skia::{
-        BlendMode, Color, GradientStop, LinearGradient, Paint, Point, RadialGradient, Rect,
-        SpreadMode, Transform,
-    };
+fn finish_portrait(mut portrait: crate::account::skin::Bitmap) -> crate::account::skin::Bitmap {
+    let width = portrait.width() as usize;
+    let height = portrait.height() as usize;
+    let data = portrait.data_mut();
+    let s0 = [
+        75. * 107. / 255.,
+        173. * 107. / 255.,
+        210. * 107. / 255.,
+        107.,
+    ];
+    let s1 = [63. * 35. / 255., 143. * 35. / 255., 181. * 35. / 255., 35.];
 
-    let transform = Transform::identity();
-    let bounds = Rect::from_xywh(0., 0., PORTRAIT_WIDTH as f32, PORTRAIT_HEIGHT as f32).unwrap();
-    // Fade the combined torso and arms so seams disappear along with the silhouette.
-    let fade = Paint {
-        shader: LinearGradient::new(
-            Point::from_xy(0., 191.),
-            Point::from_xy(0., 286.),
-            vec![
-                GradientStop::new(0., Color::WHITE),
-                GradientStop::new(0.45, Color::from_rgba8(255, 255, 255, 118)),
-                GradientStop::new(1., Color::TRANSPARENT),
-            ],
-            SpreadMode::Pad,
-            transform,
-        )
-        .unwrap(),
-        blend_mode: BlendMode::DestinationIn,
-        ..Paint::default()
-    };
-    portrait.fill_rect(bounds, &fade, transform, None);
+    for y in 0..height {
+        let fade_t = ((y as f32 + 0.5 - 191.) / (286. - 191.)).clamp(0., 1.);
+        let mask_a = if fade_t <= 0.45 {
+            255. + (118. - 255.) * (fade_t / 0.45)
+        } else {
+            118. * (1. - (fade_t - 0.45) / 0.55)
+        }
+        .round() as u16;
 
-    let center = Point::from_xy(153., 161.);
-    let glow = Paint {
-        shader: RadialGradient::new(
-            center,
-            center,
-            149.,
-            vec![
-                GradientStop::new(0., Color::from_rgba8(75, 173, 210, 107)),
-                GradientStop::new(0.64, Color::from_rgba8(63, 143, 181, 35)),
-                GradientStop::new(1., Color::TRANSPARENT),
-            ],
-            SpreadMode::Pad,
-            transform,
-        )
-        .unwrap(),
-        blend_mode: BlendMode::DestinationOver,
-        ..Paint::default()
-    };
-    portrait.fill_rect(bounds, &glow, transform, None);
+        for x in 0..width {
+            let idx = (y * width + x) * 4;
+            for channel in &mut data[idx..idx + 4] {
+                *channel = ((u16::from(*channel) * mask_a + 127) / 255) as u8;
+            }
+
+            let dx = x as f32 + 0.5 - 153.;
+            let dy = y as f32 + 0.5 - 161.;
+            let glow_t = ((dx * dx + dy * dy).sqrt() / 149.).clamp(0., 1.);
+            let glow = if glow_t <= 0.64 {
+                let k = glow_t / 0.64;
+                [0, 1, 2, 3].map(|i| (s0[i] + (s1[i] - s0[i]) * k).round() as u8)
+            } else {
+                let k = (glow_t - 0.64) / 0.36;
+                [0, 1, 2, 3].map(|i| (s1[i] * (1. - k)).round() as u8)
+            };
+
+            let inv_da = 255 - u16::from(data[idx + 3]);
+            for i in 0..4 {
+                let dst = u16::from(data[idx + i]);
+                let src = u16::from(glow[i]);
+                data[idx + i] = (dst + (src * inv_da + 127) / 255).min(255) as u8;
+            }
+        }
+    }
 
     portrait
 }
 
-fn portrait_handle(portrait: &tiny_skia::Pixmap) -> Handle {
-    // Iced image handles expect straight alpha.
-    let rgba: Vec<_> = portrait
-        .pixels()
-        .iter()
-        .flat_map(|pixel| {
-            let color = pixel.demultiply();
-            [color.red(), color.green(), color.blue(), color.alpha()]
-        })
-        .collect();
+fn portrait_handle(portrait: &crate::account::skin::Bitmap) -> Handle {
+    let mut rgba = Vec::with_capacity(portrait.data().len());
+    for pixel in portrait.data().as_chunks::<4>().0 {
+        let a = u16::from(pixel[3]);
+        let unpremultiply = |c: u8| {
+            (u16::from(c) * 255 + a / 2)
+                .checked_div(a)
+                .unwrap_or(0)
+                .min(255) as u8
+        };
+        rgba.extend([
+            unpremultiply(pixel[0]),
+            unpremultiply(pixel[1]),
+            unpremultiply(pixel[2]),
+            pixel[3],
+        ]);
+    }
     Handle::from_rgba(portrait.width(), portrait.height(), rgba)
 }
 
@@ -514,10 +521,10 @@ mod tests {
             let tree = resvg::usvg::Tree::from_str(source, &resvg::usvg::Options::default())
                 .unwrap_or_else(|error| panic!("{kind:?} parses as SVG: {error}"));
             let scale = 24. / tree.size().width();
-            let mut pixmap = tiny_skia::Pixmap::new(24, 24).expect("24x24 pixmap");
+            let mut pixmap = resvg::tiny_skia::Pixmap::new(24, 24).expect("24x24 pixmap");
             resvg::render(
                 &tree,
-                tiny_skia::Transform::from_scale(scale, scale),
+                resvg::tiny_skia::Transform::from_scale(scale, scale),
                 &mut pixmap.as_mut(),
             );
             assert!(

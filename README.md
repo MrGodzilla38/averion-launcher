@@ -2,7 +2,7 @@
 
 <img src="assets/logo/logo.png" alt="Averion Launcher logo" width="128">
 
-Averion is a native desktop launcher for Minecraft Java Edition on x86_64 Linux and Windows. It builds as a single Rust executable with Iced and the tiny-skia renderer. Every installation and launch uses Fabric Loader.
+Averion is a native desktop launcher for Minecraft Java Edition on x86_64 Linux and Windows. It builds as a single Rust executable with Iced and the wgpu renderer. Every installation and launch uses Fabric Loader.
 
 ## Install and play
 

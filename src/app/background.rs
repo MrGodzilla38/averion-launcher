@@ -1,6 +1,5 @@
 use crate::{theme::BASE, ui::art::version_art};
 use iced::{Size, Task, widget::image::Handle};
-use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, PixmapRef, Transform};
 
 use crate::message::Message;
 
@@ -82,7 +81,6 @@ impl Background {
 }
 
 fn resize_cover(key: Key) -> Option<Handle> {
-    // Composite the source over the window canvas once, before upscaling.
     let base = BASE.into_rgba8();
     let mut pixels = version_art(key.family).pixels.to_vec();
     for pixel in pixels.as_chunks_mut::<4>().0 {
@@ -93,24 +91,48 @@ fn resize_cover(key: Key) -> Option<Handle> {
         }
         pixel[3] = 255;
     }
-    let source = PixmapRef::from_bytes(&pixels, 320, 180)?;
-    let mut target = Pixmap::new(key.width, key.height)?;
+    let target_len = (key.width as usize)
+        .checked_mul(key.height as usize)?
+        .checked_mul(4)?;
+    let mut target = vec![0u8; target_len];
     let scale = (key.width as f32 / 320.).max(key.height as f32 / 180.);
-    let x = (key.width as f32 - 320. * scale) / 2.;
-    // The hero is much wider than the cover, so keep slightly more sky than ground.
-    let y = (key.height as f32 - 180. * scale) * 0.45;
-    target.draw_pixmap(
-        0,
-        0,
-        source,
-        &PixmapPaint {
-            quality: FilterQuality::Bilinear,
-            ..Default::default()
-        },
-        Transform::from_scale(scale, scale).post_translate(x, y),
-        None,
-    );
-    Some(Handle::from_rgba(key.width, key.height, target.take()))
+    let offset_x = (key.width as f32 - 320. * scale) / 2.;
+    let offset_y = (key.height as f32 - 180. * scale) * 0.45;
+    let dst_width = key.width as usize;
+
+    for dy in 0..key.height as usize {
+        let sy = ((dy as f32 + 0.5 - offset_y) / scale - 0.5).clamp(0., 179.);
+        let y0 = sy.floor() as usize;
+        let y1 = (y0 + 1).min(179);
+        let fy = sy - y0 as f32;
+        for dx in 0..dst_width {
+            let sx = ((dx as f32 + 0.5 - offset_x) / scale - 0.5).clamp(0., 319.);
+            let x0 = sx.floor() as usize;
+            let x1 = (x0 + 1).min(319);
+            let fx = sx - x0 as f32;
+
+            let i00 = (y0 * 320 + x0) * 4;
+            let i10 = (y0 * 320 + x1) * 4;
+            let i01 = (y1 * 320 + x0) * 4;
+            let i11 = (y1 * 320 + x1) * 4;
+
+            let w00 = (1. - fx) * (1. - fy);
+            let w10 = fx * (1. - fy);
+            let w01 = (1. - fx) * fy;
+            let w11 = fx * fy;
+
+            let out = (dy * dst_width + dx) * 4;
+            for c in 0..3 {
+                let value = f32::from(pixels[i00 + c]) * w00
+                    + f32::from(pixels[i10 + c]) * w10
+                    + f32::from(pixels[i01 + c]) * w01
+                    + f32::from(pixels[i11 + c]) * w11;
+                target[out + c] = value.round().clamp(0., 255.) as u8;
+            }
+            target[out + 3] = 255;
+        }
+    }
+    Some(Handle::from_rgba(key.width, key.height, target))
 }
 
 #[cfg(test)]

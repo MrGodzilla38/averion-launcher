@@ -637,7 +637,7 @@ fn launch_status(state: &State, width: u32) -> View {
             text(concat!(
                 "Native Rust application started.   •   v",
                 env!("CARGO_PKG_VERSION"),
-                "   •   Interface: Iced   /   Renderer: tiny-skia"
+                "   •   Interface: Iced   /   Renderer: wgpu"
             ))
             .size(12)
             .color(MUTED),

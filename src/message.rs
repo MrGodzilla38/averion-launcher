@@ -68,6 +68,7 @@ pub enum Control {
     RemoveAccount(usize),
     Details,
     Motion,
+    StartMaximized,
     Presence,
     News,
     WindowMinimize,

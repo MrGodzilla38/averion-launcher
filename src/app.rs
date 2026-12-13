@@ -5,12 +5,13 @@ mod profile_skin;
 mod recently_played;
 pub(crate) mod state;
 mod version_selection;
+pub(crate) mod window_preferences;
 
 use crate::{
     catalog::VERSIONS,
     download::Download,
     game_directory::GameDirectory,
-    launch,
+    launch, logger,
     message::{Control, Message, Page},
     mojang::Mojang,
     presence, ui,
@@ -81,6 +82,8 @@ impl Launcher {
                             Some(format!("Could not restore played versions ({error})."));
                     }
                 }
+                launcher.state.start_maximized = window_preferences::load(&directory);
+                launcher.state.maximized = launcher.state.start_maximized;
                 launcher.selection_directory = Some(directory);
             }
             Err(error) => {
@@ -295,6 +298,7 @@ impl Launcher {
             }
             Message::Press(Control::StartDownload) => return self.home_action(),
             Message::Press(Control::DownloadAction) => return self.download_action(),
+            Message::Press(Control::StartMaximized) => return self.start_maximized(),
             Message::Press(
                 control @ (Control::SaveOffline
                 | Control::MicrosoftSignIn
@@ -548,6 +552,9 @@ impl Launcher {
             }
             Message::Activate if self.state.focus == Control::DownloadAction => {
                 return self.download_action();
+            }
+            Message::Activate if self.state.focus == Control::StartMaximized => {
+                return self.start_maximized();
             }
             Message::Activate => self.press(self.state.focus),
             Message::Escape
@@ -1031,6 +1038,23 @@ impl Launcher {
         }
     }
 
+    fn start_maximized(&mut self) -> Task<Message> {
+        self.state.press(Control::StartMaximized);
+        let enabled = self.state.start_maximized;
+        self.state.maximized = enabled;
+        if let Some(directory) = &self.selection_directory
+            && let Err(error) = window_preferences::save(directory, enabled)
+        {
+            logger::error(&format!(
+                "could not save the start-maximized setting: {error}"
+            ));
+        }
+        match self.state.window {
+            Some(id) => window::maximize(id, enabled),
+            None => Task::none(),
+        }
+    }
+
     /// Minimizes or maximizes the window. Closing goes through
     /// `CloseRequested` so an install, a sign-in or a running game is not lost.
     fn window_control(&mut self, control: Control) -> Task<Message> {
@@ -1483,6 +1507,27 @@ mod tests {
             launch::Error::Io("closed".into()),
         ))));
         assert_eq!(launcher.presence_scene(), Some(presence::Scene::Launcher));
+    }
+
+    #[test]
+    fn the_start_maximized_setting_is_applied_and_restored() {
+        let base = tempfile::tempdir().unwrap();
+        let directory = GameDirectory::for_test(base.path());
+        let mut launcher = Launcher::with_version_selection(Ok(directory.clone()));
+        assert!(!launcher.state.start_maximized);
+        assert!(!launcher.state.maximized);
+        launcher.state.navigate(Page::Settings);
+        assert!(launcher.state.tabs().contains(&Control::StartMaximized));
+        let _ = launcher.update(Message::Press(Control::StartMaximized));
+        assert!(launcher.state.start_maximized);
+        let _ = launcher.update(Message::Activate);
+        assert!(!launcher.state.start_maximized);
+        let _ = launcher.update(Message::Activate);
+        assert!(launcher.state.start_maximized);
+
+        let restored = Launcher::with_version_selection(Ok(directory));
+        assert!(restored.state.start_maximized);
+        assert!(restored.state.maximized);
     }
 
     #[test]

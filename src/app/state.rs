@@ -23,6 +23,7 @@ pub struct State {
     pub size: iced::Size,
     pub window: Option<iced::window::Id>,
     pub maximized: bool,
+    pub start_maximized: bool,
     pub version_family: Option<usize>,
     pub motion: bool,
     pub discord_presence: bool,
@@ -66,6 +67,7 @@ impl Default for State {
             size: STARTUP_SIZE,
             window: None,
             maximized: false,
+            start_maximized: false,
             version_family: None,
             motion: true,
             discord_presence: true,
@@ -188,7 +190,9 @@ impl State {
                     order.push(Control::UpdateFabric);
                 }
             }
-            Page::Settings => order.extend([Control::Motion, Control::Presence]),
+            Page::Settings => {
+                order.extend([Control::StartMaximized, Control::Motion, Control::Presence])
+            }
             // The browser sign-in has no dialog, so the page keeps its own
             // cancel button in the tab order while it runs.
             Page::Accounts if self.sign_in_cancellable => {
@@ -239,7 +243,7 @@ impl State {
                     .position(|family| family.cover == VERSIONS[self.selected].cover)
                     .unwrap(),
             ),
-            Page::Settings => Control::Motion,
+            Page::Settings => Control::StartMaximized,
             Page::Accounts => Control::Nav(Page::Accounts),
             page => Control::Nav(page),
         }
@@ -306,6 +310,10 @@ impl State {
             Control::Motion => {
                 self.focus = control;
                 self.motion = !self.motion;
+            }
+            Control::StartMaximized => {
+                self.focus = control;
+                self.start_maximized = !self.start_maximized;
             }
             Control::Presence => {
                 self.focus = control;

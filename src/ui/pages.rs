@@ -73,8 +73,23 @@ pub(super) fn view(state: &State) -> View {
         ),
         Page::Settings => (
             "Settings",
-            "Appearance, accessibility and Discord presence for this session.",
+            "Window, appearance, accessibility and Discord presence.",
             column![
+                action(
+                    state,
+                    Control::StartMaximized,
+                    row![
+                        bold("Start maximized", 17),
+                        Space::new().width(Fill),
+                        text(if state.start_maximized { "On" } else { "Off" }).color(CYAN)
+                    ]
+                    .align_y(Alignment::Center),
+                    state.start_maximized
+                )
+                .width(Fill),
+                text("Opens the window maximized on every launch. The header button still resizes it for this session.")
+                    .size(15)
+                    .color(SUB),
                 action(
                     state,
                     Control::Motion,

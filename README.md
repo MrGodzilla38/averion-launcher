@@ -15,7 +15,7 @@ On first launch, Averion selects the newest stable Minecraft release in its buil
 
 Installation, repair and managed mod updates use internet access to resolve and download files. If installation reports a missing Averion Client build, choose a release with a published `averion-client-<version>.jar` and a SHA-256 digest. An installed version can start using local files with an offline profile. [Installation and verification details](docs/ARCHITECTURE.md#fabric-installation)
 
-**Settings** includes a **Reduced motion** control for the current launcher session. On **Home**, click **Startup details** or press **F1** to see the launcher version and renderer. [Interface and keyboard controls](docs/UI-DESIGN.md)
+**Settings** includes a **Start maximized** toggle (saved for later launches) and a **Reduced motion** control for the current launcher session. On **Home**, click **Startup details** or press **F1** to see the launcher version and renderer. [Interface and keyboard controls](docs/UI-DESIGN.md)
 
 ## Manage mods
 

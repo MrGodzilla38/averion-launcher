@@ -393,9 +393,9 @@ mod tests {
     fn compact_layout_keeps_every_page_reachable() {
         use crate::message::{Control, Page};
         let mut state = State::default();
-        state.navigate(Page::Friends);
+        state.navigate(Page::News);
         state.resize(true);
-        assert!(state.tabs().contains(&Control::Nav(Page::Friends)));
+        assert!(state.tabs().contains(&Control::Nav(Page::News)));
         state.cycle(true);
         assert!(state.tabs().contains(&state.focus));
         state.navigate(Page::Settings);

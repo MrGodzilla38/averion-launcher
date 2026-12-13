@@ -7,19 +7,17 @@ pub enum Page {
     Accounts,
     Settings,
     News,
-    Friends,
 }
 
 impl Page {
     /// Sidebar order. The first four sit above the separator, the rest below it.
-    pub const NAVIGATION: [Self; 7] = [
+    pub const NAVIGATION: [Self; 6] = [
         Self::Home,
         Self::Versions,
         Self::Mods,
         Self::Accounts,
         Self::Settings,
         Self::News,
-        Self::Friends,
     ];
 
     pub fn label(self) -> &'static str {
@@ -30,7 +28,6 @@ impl Page {
             Self::Accounts => "Accounts",
             Self::Settings => "Settings",
             Self::News => "News",
-            Self::Friends => "Friends",
         }
     }
 }

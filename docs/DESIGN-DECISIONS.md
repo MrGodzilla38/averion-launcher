@@ -31,6 +31,6 @@ Use a slate scene with a sharp landscape card and a version number over the artw
 | Content scope | Versions requires a trusted real catalog and separately approved snapshot support. Accounts, News and Social require approved data sources and policies. Mods stays future-facing under the Vanilla scope. |
 | Existing open choices | Authentication, secure storage, database, configuration format, project license and release packaging retain their existing decision owners. No selection is made here. [Existing decisions required](DECISIONS-REQUIRED.md) |
 
-The mint startup screen was the Phase 02 baseline. The [current UI](UI-DESIGN.md) implements seven destinations. Phase 02's architectural growth map identifies possible internal responsibilities, including installations and downloads; it does not require seven new backend modules or extra top-level tabs. [Architecture proposal](APP-ARCHITECTURE.md)
+The mint startup screen was the Phase 02 baseline. The [current UI](UI-DESIGN.md) implements six destinations. Phase 02's architectural growth map identifies possible internal responsibilities, including installations and downloads; it does not require seven new backend modules or extra top-level tabs. [Architecture proposal](APP-ARCHITECTURE.md)
 
 **Review package:** [Reference observations and rights](DESIGN-RESEARCH.md) · [System and contrast](DESIGN-SYSTEM.md) · [Screens and interaction](UI-UX-SPECIFICATION.md) · [Iced feasibility and verification plan](ICED-DESIGN-FEASIBILITY.md).

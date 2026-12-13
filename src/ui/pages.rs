@@ -63,14 +63,6 @@ pub(super) fn view(state: &State) -> View {
             "Minecraft updates and Averion project announcements.",
             sources(state),
         ),
-        Page::Friends => (
-            "Social / Friends",
-            "Planned for a future release.",
-            note(
-                "Friends",
-                "Player presence and friend lists are unavailable.",
-            ),
-        ),
         Page::Settings => (
             "Settings",
             "Window, appearance, accessibility and Discord presence.",
@@ -286,12 +278,6 @@ fn mods(state: &State) -> View {
         content = content.push(text(state.mods_status.clone()).size(14).color(SUB));
     }
     content.into()
-}
-
-fn note(title: &'static str, body: &'static str) -> View {
-    column![bold(title, 18), text(body).size(15).color(SUB)]
-        .spacing(6)
-        .into()
 }
 
 pub(super) fn version_popup(state: &State, index: usize) -> View {

@@ -234,11 +234,10 @@ fn header(state: &State) -> View {
     ]
     .spacing(4)
     .align_y(Alignment::Center);
-    // The Accounts and Versions pages keep their page name in the title bar,
-    // since the page body no longer carries a heading of its own.
     let leading: View = match state.page {
         Page::Accounts => bold("Profile", 20).into(),
         Page::Versions => bold("Versions", 20).into(),
+        Page::Mods => bold("Mods", 20).into(),
         _ => Space::new().into(),
     };
     let content = row![leading, Space::new().width(Fill), controls]

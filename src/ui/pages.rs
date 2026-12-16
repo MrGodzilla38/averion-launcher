@@ -49,14 +49,8 @@ pub(super) fn sources(state: &State) -> View {
 
 pub(super) fn view(state: &State) -> View {
     let (title, description, content): (_, _, View) = match state.page {
-        // Accounts and Versions carry their page name in the window header,
-        // so each lays out its own body without the shared heading and panel.
         Page::Versions => return versions(state),
-        Page::Mods => (
-            "Mods",
-            "Manage Fabric mods for the selected Minecraft release.",
-            mods(state),
-        ),
+        Page::Mods => return mods(),
         Page::Accounts => return super::profile::view(state),
         Page::News => (
             "News",
@@ -504,37 +498,8 @@ fn version_card(state: &State, index: usize, entry: &'static crate::catalog::Ver
         .into()
 }
 
-fn mods(state: &State) -> View {
-    let version = VERSIONS[state.selected].id;
-    let installed = state.installed.contains(version);
-    let mut content = column![
-        bold(format!("Minecraft {version} · Fabric"), 18),
-        text("Averion manages Fabric Loader, Fabric API, Averion Client and compatible optimization mods.").size(15).color(SUB),
-        text("Download other Fabric mods for this version from Modrinth. Add or remove their JARs in your mods folder.").size(15).color(SUB),
-        row![
-            action(state, Control::OpenModsFolder, text("Open mods folder"), false),
-            action(state, Control::BrowseMods, text("Browse Modrinth"), false),
-        ].spacing(8).wrap(),
-    ].spacing(8);
-    if installed {
-        content = content.push(
-            action(
-                state,
-                Control::UpdateFabric,
-                text("Update Fabric and managed mods"),
-                false,
-            )
-            .on_press_maybe(
-                state
-                    .home_action_enabled()
-                    .then_some(Message::Press(Control::UpdateFabric)),
-            ),
-        );
-    }
-    if !state.mods_status.is_empty() {
-        content = content.push(text(state.mods_status.clone()).size(14).color(SUB));
-    }
-    content.into()
+fn mods() -> View {
+    Space::new().height(Fill).into()
 }
 
 pub(super) fn version_popup(state: &State, index: usize) -> View {

@@ -1574,8 +1574,6 @@ mod tests {
             Ok(crate::account::Accounts::default()),
         ));
         let _ = launcher.update(Message::Press(Control::Nav(Page::Mods)));
-        assert!(launcher.state.tabs().contains(&Control::UpdateFabric));
-
         let _ = launcher.update(Message::Press(Control::UpdateFabric));
         assert_eq!(launcher.state.page, Page::Home);
         assert!(launcher.state.installed.contains("1.20"));

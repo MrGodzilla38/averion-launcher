@@ -231,13 +231,7 @@ impl State {
                     order.extend((0..families().count()).map(Control::VersionFamily));
                 }
             }
-            Page::Mods => {
-                order.extend([Control::OpenModsFolder, Control::BrowseMods]);
-                if self.home_action_enabled() && self.installed.contains(VERSIONS[self.selected].id)
-                {
-                    order.push(Control::UpdateFabric);
-                }
-            }
+            Page::Mods => {}
             Page::Settings => {
                 order.extend([Control::StartMaximized, Control::Motion, Control::Presence])
             }

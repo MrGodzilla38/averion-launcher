@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use super::installation::Installation;
 use crate::{
     catalog::{VERSIONS, families, patches},
-    message::{Control, Page},
+    message::{Control, ModpackDialog, Page, VersionsTab},
 };
 
 pub(crate) const MICROSOFT_SIGN_IN_ENABLED: bool = true;
@@ -25,6 +25,13 @@ pub struct State {
     pub maximized: bool,
     pub start_maximized: bool,
     pub version_family: Option<usize>,
+    pub versions_tab: VersionsTab,
+    pub modpack_dialog: Option<ModpackDialog>,
+    pub modpacks: Vec<crate::modpacks::Modpack>,
+    pub modpack_name: String,
+    pub modpack_version: usize,
+    pub modpack_path: String,
+    pub modpack_status: String,
     pub motion: bool,
     pub discord_presence: bool,
     pub installation: Installation,
@@ -69,6 +76,13 @@ impl Default for State {
             maximized: false,
             start_maximized: false,
             version_family: None,
+            versions_tab: VersionsTab::Versions,
+            modpack_dialog: None,
+            modpacks: Vec::new(),
+            modpack_name: String::new(),
+            modpack_version: 0,
+            modpack_path: String::new(),
+            modpack_status: String::new(),
             motion: true,
             discord_presence: true,
             installation: Installation::default(),
@@ -123,6 +137,31 @@ impl State {
     }
 
     pub fn tabs(&self) -> Vec<Control> {
+        // The modpack creation dialog is modal and owns the Tab cycle while it
+        // is open, the same way the family popup and the account dialogs do.
+        if let Some(dialog) = self.modpack_dialog {
+            let mut order = Vec::with_capacity(4);
+            let ready = self.home_action_enabled();
+            match dialog {
+                ModpackDialog::Choose => {
+                    if ready {
+                        order.extend([Control::ModpackCustom, Control::ModpackUpload]);
+                    }
+                }
+                ModpackDialog::Custom => {
+                    if ready {
+                        order.extend([Control::ModpackName, Control::CreateModpack]);
+                    }
+                }
+                ModpackDialog::Upload => {
+                    if ready {
+                        order.extend([Control::ModpackPath, Control::ImportModpack]);
+                    }
+                }
+            }
+            order.push(Control::ModpackClose);
+            return order;
+        }
         if let Some(family) = self.version_family {
             let cover = families().nth(family).unwrap().cover;
             return std::iter::once(Control::CloseVersions)
@@ -182,7 +221,16 @@ impl State {
                 order.extend([Control::Details, Control::News]);
                 order.extend(self.home_versions().into_iter().map(Control::HomeVersion));
             }
-            Page::Versions => order.extend((0..families().count()).map(Control::VersionFamily)),
+            Page::Versions => {
+                order.extend([Control::VersionsTab, Control::ModpackTab]);
+                if self.versions_tab == VersionsTab::Modpack {
+                    if self.home_action_enabled() {
+                        order.push(Control::NewModpack);
+                    }
+                } else {
+                    order.extend((0..families().count()).map(Control::VersionFamily));
+                }
+            }
             Page::Mods => {
                 order.extend([Control::OpenModsFolder, Control::BrowseMods]);
                 if self.home_action_enabled() && self.installed.contains(VERSIONS[self.selected].id)
@@ -236,8 +284,23 @@ impl State {
     }
     /// Focus the page would rest on when nothing else holds it.
     fn resting_focus(&self) -> Control {
+        if let Some(dialog) = self.modpack_dialog {
+            return match (dialog, self.home_action_enabled()) {
+                (ModpackDialog::Choose, _) => Control::ModpackCustom,
+                (ModpackDialog::Custom, true) => Control::ModpackName,
+                (ModpackDialog::Upload, true) => Control::ModpackPath,
+                (_, false) => Control::ModpackClose,
+            };
+        }
         match self.page {
             Page::Home => Control::VersionPreview,
+            Page::Versions if self.versions_tab == VersionsTab::Modpack => {
+                if self.home_action_enabled() {
+                    Control::NewModpack
+                } else {
+                    Control::ModpackTab
+                }
+            }
             Page::Versions => Control::VersionFamily(
                 families()
                     .position(|family| family.cover == VERSIONS[self.selected].cover)
@@ -263,6 +326,8 @@ impl State {
         // Leaving Accounts dismisses its transient creation UI.
         self.account_menu_open = false;
         self.offline_form_open = false;
+        // The modpack dialog belongs to the Versions page only.
+        self.modpack_dialog = None;
         self.focus = self.resting_focus();
     }
     pub fn press(&mut self, control: Control) {
@@ -320,6 +385,36 @@ impl State {
                 self.discord_presence = !self.discord_presence;
             }
             Control::VersionPreview => self.navigate(Page::Versions),
+            Control::VersionsTab | Control::ModpackTab => {
+                self.versions_tab = if control == Control::VersionsTab {
+                    VersionsTab::Versions
+                } else {
+                    VersionsTab::Modpack
+                };
+                self.focus = control;
+            }
+            Control::NewModpack => {
+                if self.page == Page::Versions && self.versions_tab == VersionsTab::Modpack {
+                    self.modpack_dialog = Some(ModpackDialog::Choose);
+                    self.focus = self.resting_focus();
+                }
+            }
+            Control::ModpackCustom => {
+                self.modpack_dialog = Some(ModpackDialog::Custom);
+                self.focus = self.resting_focus();
+            }
+            Control::ModpackUpload => {
+                self.modpack_dialog = Some(ModpackDialog::Upload);
+                self.focus = self.resting_focus();
+            }
+            Control::ModpackBack => {
+                self.modpack_dialog = Some(ModpackDialog::Choose);
+                self.focus = self.resting_focus();
+            }
+            Control::ModpackClose => {
+                self.modpack_dialog = None;
+                self.focus = self.resting_focus();
+            }
             Control::WindowMinimize | Control::WindowMaximize | Control::WindowClose => {}
             Control::StartDownload
             | Control::DownloadAction
@@ -342,7 +437,11 @@ impl State {
             | Control::RemoveAccount(_)
             | Control::UpdateFabric
             | Control::OpenModsFolder
-            | Control::BrowseMods => {}
+            | Control::BrowseMods
+            | Control::ModpackName
+            | Control::CreateModpack
+            | Control::ModpackPath
+            | Control::ImportModpack => {}
             Control::HomeVersion(_) => {}
         }
     }
@@ -350,6 +449,87 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::State;
+
+    #[test]
+    fn the_versions_page_switches_between_the_browser_and_modpacks() {
+        use crate::message::{Control, Page, VersionsTab};
+        let mut state = State::default();
+        state.press(Control::Nav(Page::Versions));
+        assert_eq!(state.versions_tab, VersionsTab::Versions);
+        assert!(state.tabs().contains(&Control::VersionFamily(0)));
+
+        state.press(Control::ModpackTab);
+        assert_eq!(state.versions_tab, VersionsTab::Modpack);
+        assert_eq!(state.focus, Control::ModpackTab);
+        assert!(state.tabs().contains(&Control::NewModpack));
+        assert!(
+            !state
+                .tabs()
+                .iter()
+                .any(|control| matches!(control, Control::VersionFamily(_)))
+        );
+
+        state.press(Control::VersionsTab);
+        assert_eq!(state.versions_tab, VersionsTab::Versions);
+        assert!(
+            state
+                .tabs()
+                .iter()
+                .any(|control| matches!(control, Control::VersionFamily(_)))
+        );
+    }
+
+    #[test]
+    fn the_modpack_dialog_is_modal_and_follows_the_creation_flow() {
+        use crate::message::{Control, ModpackDialog, Page};
+        let mut state = State::default();
+        state.press(Control::Nav(Page::Versions));
+        state.press(Control::ModpackTab);
+
+        state.press(Control::NewModpack);
+        assert_eq!(state.modpack_dialog, Some(ModpackDialog::Choose));
+        assert_eq!(
+            state.tabs(),
+            vec![
+                Control::ModpackCustom,
+                Control::ModpackUpload,
+                Control::ModpackClose
+            ]
+        );
+
+        state.press(Control::ModpackCustom);
+        assert_eq!(state.modpack_dialog, Some(ModpackDialog::Custom));
+        assert_eq!(
+            state.tabs(),
+            vec![
+                Control::ModpackName,
+                Control::CreateModpack,
+                Control::ModpackClose
+            ]
+        );
+
+        state.press(Control::ModpackBack);
+        assert_eq!(state.modpack_dialog, Some(ModpackDialog::Choose));
+
+        state.press(Control::ModpackUpload);
+        assert_eq!(state.modpack_dialog, Some(ModpackDialog::Upload));
+        assert_eq!(
+            state.tabs(),
+            vec![
+                Control::ModpackPath,
+                Control::ImportModpack,
+                Control::ModpackClose
+            ]
+        );
+
+        state.press(Control::ModpackClose);
+        assert_eq!(state.modpack_dialog, None);
+        assert!(state.tabs().contains(&Control::NewModpack));
+
+        state.press(Control::NewModpack);
+        state.press(Control::Nav(Page::Home));
+        assert_eq!(state.modpack_dialog, None);
+    }
 
     #[test]
     fn version_entry_points_share_route_focus_and_selection() {

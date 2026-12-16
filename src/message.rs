@@ -9,6 +9,20 @@ pub enum Page {
     News,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VersionsTab {
+    #[default]
+    Versions,
+    Modpack,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModpackDialog {
+    Choose,
+    Custom,
+    Upload,
+}
+
 impl Page {
     /// Sidebar order. The first four sit above the separator, the rest below it.
     pub const NAVIGATION: [Self; 6] = [
@@ -46,6 +60,17 @@ pub enum Control {
     UpdateFabric,
     OpenModsFolder,
     BrowseMods,
+    VersionsTab,
+    ModpackTab,
+    NewModpack,
+    ModpackClose,
+    ModpackCustom,
+    ModpackUpload,
+    ModpackBack,
+    ModpackName,
+    CreateModpack,
+    ModpackPath,
+    ImportModpack,
     OfflineName,
     SaveOffline,
     CreateAccount,
@@ -96,6 +121,11 @@ pub enum Message {
     LocalReady(Vec<&'static str>, Result<crate::account::Accounts, String>),
     ClientUpdate(Option<crate::mojang::ClientUpdate>),
     ModsOpened(Result<(), String>),
+    ModsSynced(Result<(), String>),
+    ModpackNameChanged(String),
+    ModpackPathChanged(String),
+    ModpackVersion(&'static str),
+    ModpacksUpdated(Result<Vec<crate::modpacks::Modpack>, String>, &'static str),
     OfflineNameChanged(String),
     LiveRedirectChanged(String),
     AccountProgress(crate::account::microsoft::Stage),

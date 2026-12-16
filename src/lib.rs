@@ -10,6 +10,8 @@ mod game_directory;
 mod launch;
 mod logger;
 mod message;
+mod modpacks;
+mod mods;
 mod mojang;
 mod presence;
 mod theme;

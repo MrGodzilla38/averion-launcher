@@ -6,6 +6,7 @@ mod mods;
 use super::{Error, Https, verify_managed_directories};
 use crate::{
     api::cache as api_cache,
+    config::env,
     download::{self, Cancellation, Checksum, Download, ExistingFile, Reporter},
     game_directory::checked_subdirectory,
 };
@@ -19,6 +20,11 @@ use std::{
 
 const MAX_JAR: u64 = 100 * 1024 * 1024;
 pub(super) const MAIN_CLASS: &str = "net.fabricmc.loader.impl.launch.knot.KnotClient";
+
+pub(crate) fn is_managed(id: &str) -> bool {
+    matches!(id, "fabric" | "fabric-api" | "averion_client")
+        || mods::CURATED.iter().any(|entry| entry.mod_id == id)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Fabric {
@@ -100,7 +106,7 @@ impl Jar {
         repair: bool,
     ) -> Result<Download, Error> {
         let checksum = self.validate()?;
-        let github = url.host_str() == Some("github.com");
+        let github = url.host_str() == Some(env::host("AVERION_GITHUB_WEB_URL"));
         let https = service.clone();
         Ok(Download {
             name: label.into(),

@@ -904,6 +904,10 @@ fn as_record_damage(error: Error) -> Error {
     }
 }
 
+pub(crate) fn is_managed_mod(id: &str) -> bool {
+    fabric::is_managed(id)
+}
+
 pub(crate) fn has_installation_record(directory: &GameDirectory, id: &str) -> bool {
     match record::load(&directory.version_path(id)) {
         Ok(record) => record.is_some(),

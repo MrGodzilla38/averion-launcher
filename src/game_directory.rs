@@ -77,6 +77,14 @@ impl GameDirectory {
         self.root.join("config/account.json")
     }
 
+    pub(crate) fn mods_registry_file(&self) -> PathBuf {
+        self.root.join("config/mods.json")
+    }
+
+    pub(crate) fn modpack_file(&self) -> PathBuf {
+        self.root.join("config/modpacks.json")
+    }
+
     /// Mojang logging configuration files named by version metadata.
     pub(crate) fn prepare_config(&self) -> io::Result<()> {
         ensure_directory(&self.root)?;

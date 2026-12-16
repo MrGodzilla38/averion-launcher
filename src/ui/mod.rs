@@ -7,7 +7,7 @@ mod profile;
 use crate::{
     app::state::State,
     catalog::VERSIONS,
-    message::{Control, Message, Page},
+    message::{Control, Message, ModpackDialog, Page, VersionsTab},
     theme::*,
 };
 use iced::{
@@ -304,6 +304,11 @@ pub fn shell(state: &State, arrival: f32, hero: Option<image::Handle>) -> View {
     }
     if state.account_menu_open {
         layers = layers.push(profile::account_menu(state));
+    }
+    if state.page == Page::Versions
+        && let Some(dialog) = state.modpack_dialog
+    {
+        layers = layers.push(pages::modpack_popup(state, dialog));
     }
     // The creation detail flows each open as a centred dialog over the page,
     // in the order the menu can start them.

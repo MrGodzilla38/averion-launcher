@@ -1,5 +1,5 @@
 use super::*;
-use iced::widget::column;
+use iced::widget::{column, pick_list, text_input};
 
 /// Corner radius of a Versions family card, in logical pixels. The fade
 /// behind the identity text and the button's hover/selected frame use it
@@ -147,6 +147,47 @@ pub(super) fn view(state: &State) -> View {
 /// The version families as cover cards with their identity printed over the
 /// artwork, laid straight on the window background like Accounts.
 fn versions(state: &State) -> View {
+    let tabs = row![
+        tab(
+            state,
+            Control::VersionsTab,
+            "Versions",
+            state.versions_tab == VersionsTab::Versions
+        ),
+        tab(
+            state,
+            Control::ModpackTab,
+            "Modpack",
+            state.versions_tab == VersionsTab::Modpack
+        ),
+    ]
+    .spacing(8);
+    let body: View = if state.versions_tab == VersionsTab::Modpack {
+        modpack(state)
+    } else {
+        version_grid(state)
+    };
+    column![container(tabs).width(Fill).align_x(Alignment::Center), body]
+        .spacing(INSET)
+        .padding([24, 16])
+        .width(Fill)
+        .into()
+}
+
+fn tab(state: &State, id: Control, label: &'static str, selected: bool) -> View {
+    action(
+        state,
+        id,
+        container(text(label).size(15))
+            .width(Fill)
+            .align_x(Alignment::Center),
+        selected,
+    )
+    .width(160)
+    .into()
+}
+
+fn version_grid(state: &State) -> View {
     let columns = version_columns(state.size);
     let cards: Vec<View> = crate::catalog::families()
         .enumerate()
@@ -174,12 +215,228 @@ fn versions(state: &State) -> View {
         grid = grid.push(card_row);
         drawn += take;
     }
-    container(grid).padding([24, 16]).width(Fill).into()
+    grid.into()
 }
 
 /// One family card: the cover art fills the box, the release number and name
 /// sit on a bottom-up fade in the Minecraft font, and the selected family is
 /// tagged in cyan at the top corner.
+/// The modpack tab: one entry point that opens the creation dialog, the saved
+/// list underneath, and the standing status line while no dialog covers it.
+fn modpack(state: &State) -> View {
+    let ready = state.home_action_enabled() && state.modpack_dialog.is_none();
+    let create = action(state, Control::NewModpack, text("New modpack"), false)
+        .on_press_maybe(ready.then_some(Message::Press(Control::NewModpack)));
+    let mut content = column![
+        row![bold("Modpacks", 20), Space::new().width(Fill), create]
+            .spacing(10)
+            .align_y(Alignment::Center)
+    ]
+    .spacing(12);
+    if state.modpacks.is_empty() {
+        content = content.push(
+            text("No modpacks yet. Create one or import a .mrpack file.")
+                .size(15)
+                .color(SUB),
+        );
+    } else {
+        for pack in &state.modpacks {
+            content = content.push(modpack_row(pack));
+        }
+    }
+    if !state.modpack_status.is_empty() && state.modpack_dialog.is_none() {
+        content = content.push(text(state.modpack_status.clone()).size(14).color(MUTED));
+    }
+    content.into()
+}
+
+/// The modpack creation dialog: the instance-type chooser first, then the
+/// custom setup form or the upload form, centred over the Versions page.
+pub(super) fn modpack_popup(state: &State, dialog: ModpackDialog) -> View {
+    use iced::widget::opaque;
+
+    let content: View = match dialog {
+        ModpackDialog::Choose => modpack_choose(state),
+        ModpackDialog::Custom => modpack_custom(state),
+        ModpackDialog::Upload => modpack_upload(state),
+    };
+    let panel = container(content)
+        .width(440)
+        .padding(20)
+        .style(|_| surface(PANEL, EDGE, 12.));
+    let backdrop =
+        mouse_area(container(Space::new().width(Fill).height(Fill)).style(|_| {
+            container::Style::default().background(iced::Color::BLACK.scale_alpha(0.65))
+        }))
+        .on_press(Message::Press(Control::ModpackClose));
+
+    stack![
+        opaque(backdrop),
+        container(opaque(panel)).center(Fill).padding(16)
+    ]
+    .width(Fill)
+    .height(Fill)
+    .into()
+}
+
+fn dialog_header(state: &State, title: &'static str) -> View {
+    row![
+        bold(title, 20),
+        Space::new().width(Fill),
+        action(state, Control::ModpackClose, text("X"), false)
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+fn modpack_choose(state: &State) -> View {
+    let ready = state.home_action_enabled();
+    let custom = modpack_option(
+        state,
+        Control::ModpackCustom,
+        ready,
+        "Custom setup",
+        "Start from scratch by picking a game version.",
+    );
+    let upload = modpack_option(
+        state,
+        Control::ModpackUpload,
+        ready,
+        "Upload a modpack",
+        "Install a modpack from a .mrpack file on your device.",
+    );
+    column![
+        dialog_header(state, "New modpack"),
+        text("Choose how you want to start").size(14).color(SUB),
+        custom,
+        upload,
+    ]
+    .spacing(10)
+    .into()
+}
+
+fn modpack_option(
+    state: &State,
+    id: Control,
+    ready: bool,
+    title: &'static str,
+    description: &'static str,
+) -> View {
+    action(
+        state,
+        id,
+        column![bold(title, 15), text(description).size(13).color(SUB)].spacing(2),
+        state.focus == id,
+    )
+    .on_press_maybe(ready.then_some(Message::Press(id)))
+    .width(Fill)
+    .into()
+}
+
+fn modpack_custom(state: &State) -> View {
+    let ready = state.home_action_enabled();
+    let mut name = text_input("Modpack name", &state.modpack_name)
+        .id("modpack-name")
+        .padding(12)
+        .width(Fill);
+    if ready {
+        name = name
+            .on_input(Message::ModpackNameChanged)
+            .on_submit(Message::Press(Control::CreateModpack));
+    }
+    let versions: Vec<&'static str> = VERSIONS.iter().map(|version| version.id).collect();
+    let selected = versions[state.modpack_version];
+    let version = pick_list(versions, Some(selected), Message::ModpackVersion)
+        .width(Fill)
+        .padding(12);
+    let loader = container(row![text("Fabric").size(14).color(SUCCESS)].spacing(6))
+        .padding([7, 14])
+        .style(|_| surface(CARD, EDGE, 8.));
+    let create = action(state, Control::CreateModpack, text("Create modpack"), true)
+        .on_press_maybe(ready.then_some(Message::Press(Control::CreateModpack)));
+    let back = action(state, Control::ModpackBack, text("Back"), false);
+
+    let mut content = column![
+        dialog_header(state, "Custom setup"),
+        text("Name").size(13).color(SUB),
+        name,
+        text("Loader").size(13).color(SUB),
+        loader,
+        text("Game version").size(13).color(SUB),
+        version,
+    ]
+    .spacing(8);
+    if !state.modpack_status.is_empty() {
+        content = content.push(text(state.modpack_status.clone()).size(14).color(MUTED));
+    }
+    content = content.push(
+        row![Space::new().width(Fill), back, create]
+            .spacing(8)
+            .align_y(Alignment::Center),
+    );
+    content.into()
+}
+
+fn modpack_upload(state: &State) -> View {
+    let ready = state.home_action_enabled();
+    let mut path = text_input("Path to a downloaded .mrpack file", &state.modpack_path)
+        .id("modpack-path")
+        .padding(12)
+        .width(Fill);
+    if ready {
+        path = path
+            .on_input(Message::ModpackPathChanged)
+            .on_submit(Message::Press(Control::ImportModpack));
+    }
+    let import = action(state, Control::ImportModpack, text("Import"), true)
+        .on_press_maybe(ready.then_some(Message::Press(Control::ImportModpack)));
+    let back = action(state, Control::ModpackBack, text("Back"), false);
+
+    let mut content = column![
+        dialog_header(state, "Upload a modpack"),
+        text("Reads the name, Minecraft version and Fabric loader from the file.")
+            .size(14)
+            .color(SUB),
+        path,
+    ]
+    .spacing(8);
+    if !state.modpack_status.is_empty() {
+        content = content.push(text(state.modpack_status.clone()).size(14).color(MUTED));
+    }
+    content = content.push(
+        row![Space::new().width(Fill), back, import]
+            .spacing(8)
+            .align_y(Alignment::Center),
+    );
+    content.into()
+}
+
+fn modpack_row(pack: &crate::modpacks::Modpack) -> View {
+    let mut tags = row![text(pack.loader.label()).size(12).color(CYAN)].spacing(6);
+    if pack.imported {
+        tags = tags.push(text("Imported").size(12).color(SUB));
+    }
+    container(
+        row![
+            column![
+                bold(pack.name.clone(), 15),
+                text(format!("Minecraft {}", pack.minecraft))
+                    .size(13)
+                    .color(SUB)
+            ]
+            .spacing(2),
+            Space::new().width(Fill),
+            tags.align_y(Alignment::Center),
+        ]
+        .align_y(Alignment::Center),
+    )
+    .padding([10, 14])
+    .width(Fill)
+    .style(|_| surface(CARD, EDGE, RADIUS))
+    .into()
+}
+
 fn version_card(state: &State, index: usize, entry: &'static crate::catalog::Version) -> View {
     let selected = entry.cover == VERSIONS[state.selected].cover;
     let compact = state.compact;

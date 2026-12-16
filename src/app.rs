@@ -12,7 +12,7 @@ use crate::{
     download::Download,
     game_directory::GameDirectory,
     launch, logger,
-    message::{Control, Message, Page},
+    message::{Control, Message, Page, VersionsTab},
     mojang::Mojang,
     presence, ui,
 };
@@ -84,6 +84,13 @@ impl Launcher {
                 }
                 launcher.state.start_maximized = window_preferences::load(&directory);
                 launcher.state.maximized = launcher.state.start_maximized;
+                match crate::modpacks::load(&directory) {
+                    Ok(packs) => launcher.state.modpacks = packs,
+                    Err(error) => {
+                        launcher.state.modpack_status =
+                            format!("Could not load modpacks ({error}).")
+                    }
+                }
                 launcher.selection_directory = Some(directory);
             }
             Err(error) => {
@@ -208,6 +215,68 @@ impl Launcher {
         )
     }
 
+    fn sync_mods(&self, version: Option<&'static str>) -> Task<Message> {
+        let Some(directory) = self.selection_directory.clone() else {
+            return Task::none();
+        };
+        let versions: Vec<&'static str> = match version {
+            Some(version) => vec![version],
+            None => self.state.installed.iter().copied().collect(),
+        };
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    match version {
+                        Some(version) => crate::mods::sync(&directory, version),
+                        None => crate::mods::sync_all(&directory, &versions),
+                    }
+                    .map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|_| Err("Could not update installed mods.".into()))
+            },
+            Message::ModsSynced,
+        )
+    }
+
+    fn modpack_action(&mut self, control: Control) -> Task<Message> {
+        if self.state.page != Page::Versions
+            || self.state.versions_tab != VersionsTab::Modpack
+            || self.state.modpack_dialog.is_none()
+            || !self.state.home_action_enabled()
+        {
+            return Task::none();
+        }
+        let Some(directory) = self.selection_directory.clone() else {
+            return Task::none();
+        };
+        let name = self.state.modpack_name.clone();
+        let path = self.state.modpack_path.clone();
+        let version = VERSIONS[self.state.modpack_version].id;
+        let creating = control == Control::CreateModpack;
+        let success = if creating {
+            "Modpack created."
+        } else {
+            "Modpack imported."
+        };
+        self.state.focus = control;
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let result = if creating {
+                        crate::modpacks::create(&directory, &name, version)
+                    } else {
+                        crate::modpacks::import(&directory, std::path::Path::new(path.trim()))
+                    };
+                    result.map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|_| Err("Could not update modpacks.".into()))
+            },
+            move |result| Message::ModpacksUpdated(result, success),
+        )
+    }
+
     fn download_action(&mut self) -> Task<Message> {
         if self.state.page != Page::Home || self.state.launch.active() {
             return Task::none();
@@ -321,6 +390,9 @@ impl Launcher {
             ) => {
                 return self.mods_action(control);
             }
+            Message::Press(control @ (Control::CreateModpack | Control::ImportModpack)) => {
+                return self.modpack_action(control);
+            }
             Message::Activate
                 if matches!(
                     self.state.focus,
@@ -329,8 +401,67 @@ impl Launcher {
             {
                 return self.mods_action(self.state.focus);
             }
+            Message::Activate
+                if matches!(
+                    self.state.focus,
+                    Control::CreateModpack | Control::ImportModpack
+                ) =>
+            {
+                return self.modpack_action(self.state.focus);
+            }
+            Message::Activate
+                if matches!(
+                    self.state.focus,
+                    Control::ModpackName | Control::ModpackPath
+                ) =>
+            {
+                let id = if self.state.focus == Control::ModpackName {
+                    "modpack-name"
+                } else {
+                    "modpack-path"
+                };
+                return operation::focus(id);
+            }
             Message::ModsOpened(result) => {
                 self.state.mods_status = result.err().unwrap_or_default();
+                return Task::none();
+            }
+            Message::ModsSynced(result) => {
+                self.state.mods_status = result.err().unwrap_or_default();
+                return Task::none();
+            }
+            Message::ModpackNameChanged(name) => {
+                self.state.focus = Control::ModpackName;
+                self.state.modpack_name = name;
+                self.state.modpack_status.clear();
+                return Task::none();
+            }
+            Message::ModpackPathChanged(path) => {
+                self.state.focus = Control::ModpackPath;
+                self.state.modpack_path = path;
+                self.state.modpack_status.clear();
+                return Task::none();
+            }
+            Message::ModpackVersion(id) => {
+                if let Some(index) = VERSIONS.iter().position(|version| version.id == id) {
+                    self.state.modpack_version = index;
+                }
+                return Task::none();
+            }
+            Message::ModpacksUpdated(result, success) => {
+                match result {
+                    Ok(packs) => {
+                        self.state.modpacks = packs;
+                        self.state.modpack_status = success.into();
+                        self.state.modpack_name.clear();
+                        self.state.modpack_path.clear();
+                        self.state.modpack_dialog = None;
+                    }
+                    Err(error) => self.state.modpack_status = error,
+                }
+                if !self.state.tabs().contains(&self.state.focus) {
+                    self.state.focus = Control::ModpackTab;
+                }
                 return Task::none();
             }
             Message::Press(Control::WindowClose) => {
@@ -477,7 +608,7 @@ impl Launcher {
                     }
                     Err(error) => self.state.account_status = error,
                 }
-                return self.check_client_update();
+                return Task::batch([self.check_client_update(), self.sync_mods(None)]);
             }
             Message::ClientUpdate(update) => {
                 self.state.client_update = update;
@@ -583,6 +714,10 @@ impl Launcher {
                 self.cancel_live_sign_in();
                 return Task::none();
             }
+            Message::Escape if self.state.modpack_dialog.is_some() => {
+                self.state.press(Control::ModpackClose);
+                return Task::none();
+            }
             Message::Escape => {
                 if self.state.version_family.is_some() {
                     self.state.press(Control::CloseVersions);
@@ -649,6 +784,7 @@ impl Launcher {
             }
             Message::Installation(event) => {
                 let finished = matches!(event, installation::Event::Finished(_));
+                let mut synced = Task::none();
                 if let Some((version, runtime)) = self.state.installation.update(event) {
                     self.state.installed.insert(version);
                     self.state.java = Some((version, runtime));
@@ -657,6 +793,7 @@ impl Launcher {
                     if self.state.launch.version == Some(version) {
                         self.state.launch = game::Launch::default();
                     }
+                    synced = self.sync_mods(Some(version));
                 }
                 if self.state.focus == Control::DownloadAction
                     && !self.state.installation.has_action()
@@ -664,9 +801,9 @@ impl Launcher {
                     self.state.focus = Control::Details;
                 }
                 if finished && let Some(id) = self.close_after_activity.take() {
-                    return window::close(id);
+                    return Task::batch([window::close(id), synced]);
                 }
-                return Task::none();
+                return synced;
             }
             Message::Frame(now) => {
                 if let Some(anim) = &mut self.transition {

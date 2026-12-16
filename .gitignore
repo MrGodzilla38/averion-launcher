@@ -10,5 +10,6 @@ Desktop.ini
 
 # Local agent skills
 /.agents/
+skills-lock.json
 
 .env

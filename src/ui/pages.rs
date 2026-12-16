@@ -48,94 +48,96 @@ pub(super) fn sources(state: &State) -> View {
 }
 
 pub(super) fn view(state: &State) -> View {
-    let (title, description, content): (_, _, View) = match state.page {
-        Page::Versions => return versions(state),
-        Page::Mods => return mods(),
-        Page::Accounts => return super::profile::view(state),
-        Page::News => (
-            "News",
+    match state.page {
+        Page::Versions => versions(state),
+        Page::Mods => mods(),
+        Page::Accounts => super::profile::view(state),
+        Page::News => described(
             "Minecraft updates and Averion project announcements.",
             sources(state),
         ),
-        Page::Settings => (
-            "Settings",
+        Page::Settings => described(
             "Window, appearance, accessibility and Discord presence.",
-            column![
-                action(
-                    state,
-                    Control::StartMaximized,
-                    row![
-                        bold("Start maximized", 17),
-                        Space::new().width(Fill),
-                        text(if state.start_maximized { "On" } else { "Off" }).color(CYAN)
-                    ]
-                    .align_y(Alignment::Center),
-                    state.start_maximized
-                )
-                .width(Fill),
-                text("Opens the window maximized on every launch. The header button still resizes it for this session.")
-                    .size(15)
-                    .color(SUB),
-                action(
-                    state,
-                    Control::Motion,
-                    row![
-                        bold("Reduced motion", 17),
-                        Space::new().width(Fill),
-                        text(if state.motion { "Off" } else { "On" }).color(CYAN)
-                    ]
-                    .align_y(Alignment::Center),
-                    !state.motion
-                )
-                .width(Fill),
-                text("Disables the navigation highlight animation until the launcher closes.")
-                    .size(15)
-                    .color(SUB),
-                action(
-                    state,
-                    Control::Presence,
-                    row![
-                        bold("Discord Rich Presence", 17),
-                        Space::new().width(Fill),
-                        text(if state.discord_presence { "On" } else { "Off" }).color(CYAN)
-                    ]
-                    .align_y(Alignment::Center),
-                    state.discord_presence
-                )
-                .width(Fill),
-                text("Shares your launcher and Minecraft activity on Discord while Averion runs.")
-                    .size(15)
-                    .color(SUB),
-                row![
-                    art::logo(56),
-                    column![
-                        bold("About Averion", 18),
-                        text(concat!(
-                            "Version ",
-                            env!("CARGO_PKG_VERSION"),
-                            "  ·  Rust / Iced  ·  wgpu"
-                        ))
-                        .size(15)
-                        .color(SUB)
-                    ]
-                    .spacing(6)
-                ]
-                .align_y(Alignment::Center)
-                .spacing(14)
-            ]
-            .spacing(INSET)
-            .into(),
+            settings(state),
         ),
         Page::Home => unreachable!("Home has its own stage"),
-    };
-    let panel = container(content)
-        .padding(20)
-        .width(Fill)
-        .style(|_| surface(CARD, EDGE, 12.));
-    container(column![bold(title, 32), text(description).color(MUTED), panel].spacing(INSET))
+    }
+}
+
+fn described(description: &'static str, content: View) -> View {
+    column![text(description).color(MUTED), content]
+        .spacing(INSET)
         .padding([24, 16])
         .width(Fill)
         .into()
+}
+
+fn settings(state: &State) -> View {
+    column![
+        action(
+            state,
+            Control::StartMaximized,
+            row![
+                bold("Start maximized", 17),
+                Space::new().width(Fill),
+                text(if state.start_maximized { "On" } else { "Off" }).color(CYAN)
+            ]
+            .align_y(Alignment::Center),
+            state.start_maximized
+        )
+        .width(Fill),
+        text("Opens the window maximized on every launch. The header button still resizes it for this session.")
+            .size(15)
+            .color(SUB),
+        action(
+            state,
+            Control::Motion,
+            row![
+                bold("Reduced motion", 17),
+                Space::new().width(Fill),
+                text(if state.motion { "Off" } else { "On" }).color(CYAN)
+            ]
+            .align_y(Alignment::Center),
+            !state.motion
+        )
+        .width(Fill),
+        text("Disables the navigation highlight animation until the launcher closes.")
+            .size(15)
+            .color(SUB),
+        action(
+            state,
+            Control::Presence,
+            row![
+                bold("Discord Rich Presence", 17),
+                Space::new().width(Fill),
+                text(if state.discord_presence { "On" } else { "Off" }).color(CYAN)
+            ]
+            .align_y(Alignment::Center),
+            state.discord_presence
+        )
+        .width(Fill),
+        text("Shares your launcher and Minecraft activity on Discord while Averion runs.")
+            .size(15)
+            .color(SUB),
+        row![
+            art::logo(56),
+            column![
+                bold("About Averion", 18),
+                text(concat!(
+                    "Version ",
+                    env!("CARGO_PKG_VERSION"),
+                    "  ·  Rust / Iced  ·  wgpu"
+                ))
+                .size(15)
+                .color(SUB)
+            ]
+            .spacing(6)
+        ]
+        .align_y(Alignment::Center)
+        .spacing(14)
+    ]
+    .spacing(INSET)
+    .into()
 }
 
 /// The version families as cover cards with their identity printed over the

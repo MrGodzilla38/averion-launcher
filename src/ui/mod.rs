@@ -238,6 +238,8 @@ fn header(state: &State) -> View {
         Page::Accounts => bold("Profile", 20).into(),
         Page::Versions => bold("Versions", 20).into(),
         Page::Mods => bold("Mods", 20).into(),
+        Page::Settings => bold("Settings", 20).into(),
+        Page::News => bold("News", 20).into(),
         _ => Space::new().into(),
     };
     let content = row![leading, Space::new().width(Fill), controls]

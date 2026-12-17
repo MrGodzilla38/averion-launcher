@@ -72,6 +72,7 @@ async fn run(
                 Error::Account("Select an account in Accounts before playing.".into())
             })?;
         directory.prepare().map_err(io_error)?;
+        crate::browse::sync_assets(&directory, &version).map_err(io_error)?;
         let game = mojang::prepare(&directory, &version)?;
         mojang::verify(&game, &validation)?;
         Ok::<_, Error>((directory, lock, game, account))

@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use super::installation::Installation;
 use crate::{
+    browse::{Kind, Profile},
     catalog::{VERSIONS, families, patches},
     message::{Control, ModpackDialog, Page, VersionsTab},
 };
@@ -32,6 +33,15 @@ pub struct State {
     pub modpack_version: usize,
     pub modpack_path: String,
     pub modpack_status: String,
+    pub browse_kind: Kind,
+    pub browse_query: String,
+    pub browse_hits: Vec<crate::browse::Hit>,
+    pub browse_status: String,
+    pub browse_detail: Option<crate::browse::Hit>,
+    pub browse_versions: Vec<crate::browse::ProjectVersion>,
+    pub browse_versions_status: String,
+    pub browse_profile: Option<Profile>,
+    pub profile_chooser: bool,
     pub motion: bool,
     pub discord_presence: bool,
     pub installation: Installation,
@@ -83,6 +93,15 @@ impl Default for State {
             modpack_version: 0,
             modpack_path: String::new(),
             modpack_status: String::new(),
+            browse_kind: Kind::default(),
+            browse_query: String::new(),
+            browse_hits: Vec::new(),
+            browse_status: String::new(),
+            browse_detail: None,
+            browse_versions: Vec::new(),
+            browse_versions_status: String::new(),
+            browse_profile: None,
+            profile_chooser: false,
             motion: true,
             discord_presence: true,
             installation: Installation::default(),
@@ -136,7 +155,29 @@ impl State {
             .collect()
     }
 
+    pub fn profile_count(&self) -> usize {
+        VERSIONS.len() + self.modpacks.len()
+    }
+
+    pub fn profile_at(&self, index: usize) -> Option<Profile> {
+        if let Some(version) = VERSIONS.get(index) {
+            return Some(Profile::Version(version.id));
+        }
+        let pack = self.modpacks.get(index - VERSIONS.len())?;
+        Some(Profile::Modpack {
+            name: pack.name.clone(),
+            minecraft: pack.minecraft.clone(),
+        })
+    }
+
     pub fn tabs(&self) -> Vec<Control> {
+        if self.profile_chooser {
+            let mut order: Vec<Control> = (0..self.profile_count())
+                .map(Control::ProfileTarget)
+                .collect();
+            order.push(Control::CloseProfiles);
+            return order;
+        }
         // The modpack creation dialog is modal and owns the Tab cycle while it
         // is open, the same way the family popup and the account dialogs do.
         if let Some(dialog) = self.modpack_dialog {
@@ -231,7 +272,27 @@ impl State {
                     order.extend((0..families().count()).map(Control::VersionFamily));
                 }
             }
-            Page::Mods => {}
+            Page::Mods => {
+                order.extend(
+                    Kind::ALL
+                        .iter()
+                        .enumerate()
+                        .map(|(index, _)| Control::ModsKind(index)),
+                );
+                order.extend([
+                    Control::BrowseQuery,
+                    Control::SearchMods,
+                    Control::OpenProfiles,
+                ]);
+                if self.browse_detail.is_some() {
+                    order.push(Control::ModsBack);
+                    if self.browse_profile.is_some() {
+                        order.extend((0..self.browse_versions.len()).map(Control::InstallVersion));
+                    }
+                } else {
+                    order.extend((0..self.browse_hits.len()).map(Control::ModsResult));
+                }
+            }
             Page::Settings => {
                 order.extend([Control::StartMaximized, Control::Motion, Control::Presence])
             }
@@ -301,6 +362,7 @@ impl State {
                     .unwrap(),
             ),
             Page::Settings => Control::StartMaximized,
+            Page::Mods => Control::ModsKind(self.browse_kind.index()),
             Page::Accounts => Control::Nav(Page::Accounts),
             page => Control::Nav(page),
         }
@@ -322,10 +384,12 @@ impl State {
         self.offline_form_open = false;
         // The modpack dialog belongs to the Versions page only.
         self.modpack_dialog = None;
+        self.profile_chooser = false;
         self.focus = self.resting_focus();
     }
     pub fn press(&mut self, control: Control) {
-        if self.version_family.is_some() && !self.tabs().contains(&control) {
+        let modal = self.version_family.is_some() || self.profile_chooser;
+        if modal && !self.tabs().contains(&control) {
             return;
         }
         match control {
@@ -409,6 +473,56 @@ impl State {
                 self.modpack_dialog = None;
                 self.focus = self.resting_focus();
             }
+            Control::ModsKind(index) if self.page == Page::Mods => {
+                self.browse_kind = Kind::at(index);
+                self.browse_hits.clear();
+                self.browse_detail = None;
+                self.browse_versions.clear();
+                self.browse_versions_status.clear();
+                self.browse_status.clear();
+                self.focus = control;
+            }
+            Control::BrowseQuery | Control::SearchMods if self.page == Page::Mods => {
+                self.focus = control;
+            }
+            Control::ModsResult(index)
+                if self.page == Page::Mods
+                    && self.browse_detail.is_none()
+                    && index < self.browse_hits.len() =>
+            {
+                self.focus = control;
+                self.browse_detail = Some(self.browse_hits[index].clone());
+                self.browse_versions.clear();
+                self.browse_versions_status.clear();
+            }
+            Control::ModsBack if self.page == Page::Mods && self.browse_detail.is_some() => {
+                self.browse_detail = None;
+                self.browse_versions.clear();
+                self.browse_versions_status.clear();
+                self.focus = Control::ModsKind(self.browse_kind.index());
+            }
+            Control::InstallVersion(index)
+                if self.page == Page::Mods
+                    && self.browse_profile.is_some()
+                    && index < self.browse_versions.len() =>
+            {
+                self.focus = control;
+            }
+            Control::OpenProfiles if self.page == Page::Mods => {
+                self.profile_chooser = true;
+                self.focus = Control::ProfileTarget(0);
+            }
+            Control::ProfileTarget(index)
+                if self.profile_chooser && index < self.profile_count() =>
+            {
+                self.browse_profile = self.profile_at(index);
+                self.profile_chooser = false;
+                self.focus = Control::OpenProfiles;
+            }
+            Control::CloseProfiles if self.profile_chooser => {
+                self.profile_chooser = false;
+                self.focus = Control::OpenProfiles;
+            }
             Control::WindowMinimize | Control::WindowMaximize | Control::WindowClose => {}
             Control::StartDownload
             | Control::DownloadAction
@@ -435,7 +549,16 @@ impl State {
             | Control::ModpackName
             | Control::CreateModpack
             | Control::ModpackPath
-            | Control::ImportModpack => {}
+            | Control::ImportModpack
+            | Control::ModsKind(_)
+            | Control::BrowseQuery
+            | Control::SearchMods
+            | Control::ModsResult(_)
+            | Control::ModsBack
+            | Control::InstallVersion(_)
+            | Control::OpenProfiles
+            | Control::CloseProfiles
+            | Control::ProfileTarget(_) => {}
             Control::HomeVersion(_) => {}
         }
     }
@@ -614,5 +737,122 @@ mod tests {
             state.toggle_details();
             assert_eq!(state.details_visible(), expected);
         }
+    }
+
+    #[test]
+    fn the_mods_page_offers_every_category_search_and_the_profile_target() {
+        use crate::message::{Control, Page};
+        let mut state = State::default();
+        state.navigate(Page::Mods);
+        let tabs = state.tabs();
+        for index in 0..crate::browse::Kind::ALL.len() {
+            assert!(tabs.contains(&Control::ModsKind(index)));
+        }
+        for control in [
+            Control::BrowseQuery,
+            Control::SearchMods,
+            Control::OpenProfiles,
+        ] {
+            assert!(tabs.contains(&control), "{control:?}");
+        }
+        assert!(!tabs.contains(&Control::ModsBack));
+        assert_eq!(state.resting_focus(), Control::ModsKind(0));
+
+        state.press(Control::ModsKind(2));
+        assert_eq!(state.browse_kind, crate::browse::Kind::Shader);
+        assert_eq!(state.resting_focus(), Control::ModsKind(2));
+    }
+
+    #[test]
+    fn the_profile_chooser_is_modal_and_gates_the_version_list() {
+        use crate::browse::{Hit, Kind, Profile, ProjectVersion, VersionFile};
+        use crate::message::{Control, Page};
+
+        let mut state = State::default();
+        state.navigate(Page::Mods);
+        state.browse_hits.push(Hit {
+            slug: "sodium".into(),
+            title: "Sodium".into(),
+            description: String::new(),
+            downloads: 1,
+        });
+
+        state.press(Control::ModsResult(0));
+        assert_eq!(
+            state.browse_detail.as_ref().map(|hit| hit.slug.as_str()),
+            Some("sodium")
+        );
+        assert!(state.browse_versions.is_empty());
+        assert!(state.browse_versions_status.is_empty());
+
+        state.press(Control::InstallVersion(0));
+        assert_eq!(state.focus, Control::ModsResult(0));
+
+        state.press(Control::OpenProfiles);
+        assert!(state.profile_chooser);
+        let chooser = state.tabs();
+        assert!(chooser.contains(&Control::ProfileTarget(0)));
+        assert_eq!(*chooser.last().unwrap(), Control::CloseProfiles);
+        assert!(!chooser.contains(&Control::Nav(Page::Home)));
+        state.press(Control::ModsKind(1));
+        assert_eq!(state.browse_kind, Kind::Mod);
+        state.press(Control::Nav(Page::Home));
+        assert_eq!(state.page, Page::Mods);
+        assert!(state.profile_chooser);
+
+        state.press(Control::ProfileTarget(0));
+        assert!(!state.profile_chooser);
+        assert_eq!(
+            state.browse_profile,
+            Some(Profile::Version(super::VERSIONS[0].id))
+        );
+        assert_eq!(state.focus, Control::OpenProfiles);
+
+        state.browse_versions.push(ProjectVersion {
+            version_number: "1.0".into(),
+            game_versions: vec![super::VERSIONS[0].id.into()],
+            loaders: vec!["fabric".into()],
+            version_type: "release".into(),
+            files: vec![VersionFile {
+                url: "https://cdn.modrinth.com/a.jar".into(),
+                filename: "a.jar".into(),
+                primary: true,
+                size: 1,
+                hashes: Default::default(),
+            }],
+        });
+        assert!(state.tabs().contains(&Control::InstallVersion(0)));
+        state.press(Control::InstallVersion(0));
+        assert_eq!(state.focus, Control::InstallVersion(0));
+
+        state.press(Control::OpenProfiles);
+        assert!(state.profile_chooser);
+        state.navigate(Page::Home);
+        assert!(!state.profile_chooser);
+        state.navigate(Page::Mods);
+        assert!(state.browse_detail.is_some());
+    }
+
+    #[test]
+    fn a_new_category_search_clears_the_open_project() {
+        use crate::browse::{Hit, Kind};
+        use crate::message::{Control, Page};
+        let mut state = State::default();
+        state.navigate(Page::Mods);
+        state.browse_hits.push(Hit {
+            slug: "sodium".into(),
+            title: "Sodium".into(),
+            description: String::new(),
+            downloads: 1,
+        });
+        state.press(Control::ModsResult(0));
+        assert!(state.browse_detail.is_some());
+
+        state.press(Control::ModsKind(3));
+        assert_eq!(state.browse_kind, Kind::Modpack);
+        assert!(state.browse_hits.is_empty());
+        assert!(state.browse_detail.is_none());
+        assert!(state.browse_versions.is_empty());
+        assert!(state.browse_versions_status.is_empty());
     }
 }

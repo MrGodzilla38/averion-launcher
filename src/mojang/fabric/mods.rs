@@ -294,7 +294,7 @@ fn client_asset(release: &Release, asset: &Asset, expected: &str) -> Result<(Jar
 
 async fn versions(install: &Install<'_>, project: &str) -> Result<Vec<Version>, Error> {
     let game_versions = serde_json::to_string(&[install.game]).unwrap();
-    let url = modrinth::project_versions_url(project, &game_versions)
+    let url = modrinth::project_versions_url(project, &game_versions, Some(r#"["fabric"]"#))
         .ok_or(Error::Invalid("untrusted download URL"))?;
     let cache_name = format!("modrinth-{project}-{}.cache", install.game);
     let mut versions: Vec<Version> = install

@@ -8,6 +8,7 @@ mod version_selection;
 pub(crate) mod window_preferences;
 
 use crate::{
+    browse,
     catalog::VERSIONS,
     download::Download,
     game_directory::GameDirectory,
@@ -212,6 +213,116 @@ impl Launcher {
                 .unwrap_or_else(|_| Err("Could not open the mods location.".into()))
             },
             Message::ModsOpened,
+        )
+    }
+
+    fn browse_action(&mut self, control: Control) -> Task<Message> {
+        if self.state.page != Page::Mods {
+            return Task::none();
+        }
+        match control {
+            Control::SearchMods | Control::ModsKind(_) => self.browse_search(),
+            Control::ModsResult(_) | Control::ProfileTarget(_) => self.browse_open(),
+            Control::InstallVersion(index) => self.browse_install(index),
+            _ => Task::none(),
+        }
+    }
+
+    fn browse_search(&mut self) -> Task<Message> {
+        if !self.state.home_action_enabled() {
+            return Task::none();
+        }
+        let https = self.mojang.https();
+        let kind = self.state.browse_kind;
+        let query = self.state.browse_query.clone();
+        self.state.browse_detail = None;
+        self.state.browse_versions.clear();
+        self.state.browse_versions_status.clear();
+        self.state.browse_status = "Searching Modrinth…".into();
+        let request = query.clone();
+        Task::perform(
+            async move { browse::search(&https, kind, &request).await },
+            move |result| Message::BrowseResults(kind, query, result),
+        )
+    }
+
+    fn browse_open(&mut self) -> Task<Message> {
+        if self.state.browse_profile.is_none() {
+            self.state.browse_versions.clear();
+            self.state.browse_versions_status =
+                "Choose a profile to list compatible versions.".into();
+            return Task::none();
+        }
+        let Some(slug) = self
+            .state
+            .browse_detail
+            .as_ref()
+            .map(|hit| hit.slug.clone())
+        else {
+            return Task::none();
+        };
+        self.browse_fetch(&slug)
+    }
+
+    fn browse_fetch(&mut self, slug: &str) -> Task<Message> {
+        let Some(profile) = self.state.browse_profile.clone() else {
+            return Task::none();
+        };
+        let https = self.mojang.https();
+        let kind = self.state.browse_kind;
+        let game = profile.game_version().to_owned();
+        let slug = slug.to_owned();
+        let request = slug.clone();
+        self.state.browse_versions.clear();
+        self.state.browse_versions_status = "Loading versions…".into();
+        Task::perform(
+            async move { browse::versions(&https, kind, &request, &game).await },
+            move |result| Message::BrowseVersions(slug, result),
+        )
+    }
+
+    fn browse_install(&mut self, index: usize) -> Task<Message> {
+        if !self.state.home_action_enabled() {
+            return Task::none();
+        }
+        let Some(profile) = self.state.browse_profile.clone() else {
+            self.state.browse_versions_status = "Choose a profile first.".into();
+            return Task::none();
+        };
+        let Some(file) = self
+            .state
+            .browse_versions
+            .get(index)
+            .and_then(browse::primary_file)
+            .cloned()
+        else {
+            return Task::none();
+        };
+        let Some(directory) = self.selection_directory.clone() else {
+            return Task::none();
+        };
+        let https = self.mojang.https();
+        let kind = self.state.browse_kind;
+        self.state.browse_status = String::new();
+        Task::perform(
+            async move { browse::install(&https, &directory, kind, &profile, &file).await },
+            move |result| Message::BrowseInstalled(kind, result),
+        )
+    }
+
+    fn browse_load_modpacks(&self) -> Task<Message> {
+        let Some(directory) = self.selection_directory.clone() else {
+            return Task::none();
+        };
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    crate::modpacks::load(&directory).map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|_| Err("Could not update modpacks.".into()))
+            },
+            Message::BrowseModpacks,
         )
     }
 
@@ -448,6 +559,66 @@ impl Launcher {
                 }
                 return Task::none();
             }
+            Message::BrowseQueryChanged(query) => {
+                self.state.focus = Control::BrowseQuery;
+                self.state.browse_query = query;
+                self.state.browse_status.clear();
+                return Task::none();
+            }
+            Message::BrowseResults(kind, query, result) => {
+                if self.state.browse_kind != kind || self.state.browse_query != query {
+                    return Task::none();
+                }
+                self.state.browse_status.clear();
+                match result {
+                    Ok(hits) => self.state.browse_hits = hits,
+                    Err(error) => {
+                        self.state.browse_hits.clear();
+                        self.state.browse_status = error;
+                    }
+                }
+                return Task::none();
+            }
+            Message::BrowseVersions(slug, result) => {
+                let open = self
+                    .state
+                    .browse_detail
+                    .as_ref()
+                    .is_some_and(|hit| hit.slug == slug);
+                if !open {
+                    return Task::none();
+                }
+                self.state.browse_versions.clear();
+                self.state.browse_versions_status = match result {
+                    Ok(versions) if versions.is_empty() => {
+                        "No release matches this profile yet.".into()
+                    }
+                    Ok(versions) => {
+                        self.state.browse_versions = versions;
+                        String::new()
+                    }
+                    Err(error) => error,
+                };
+                return Task::none();
+            }
+            Message::BrowseInstalled(kind, result) => {
+                match &result {
+                    Ok(message) => {
+                        self.state.browse_status = message.clone();
+                        if kind == crate::browse::Kind::Modpack {
+                            return self.browse_load_modpacks();
+                        }
+                    }
+                    Err(error) => self.state.browse_status = error.clone(),
+                }
+                return Task::none();
+            }
+            Message::BrowseModpacks(result) => {
+                if let Ok(packs) = result {
+                    self.state.modpacks = packs;
+                }
+                return Task::none();
+            }
             Message::ModpacksUpdated(result, success) => {
                 match result {
                     Ok(packs) => {
@@ -478,6 +649,19 @@ impl Launcher {
                     Some(id) => window::drag(id),
                     None => Task::none(),
                 };
+            }
+            Message::Press(
+                control @ (Control::SearchMods
+                | Control::ModsKind(_)
+                | Control::ModsResult(_)
+                | Control::ModsBack
+                | Control::InstallVersion(_)
+                | Control::OpenProfiles
+                | Control::ProfileTarget(_)
+                | Control::CloseProfiles),
+            ) => {
+                self.press(control);
+                return self.browse_action(control);
             }
             Message::Press(control) => self.press(control),
             Message::Focus(backwards) => {
@@ -675,6 +859,24 @@ impl Launcher {
                 }
                 return self.background.refresh(self.family());
             }
+            Message::Activate
+                if matches!(
+                    self.state.focus,
+                    Control::SearchMods
+                        | Control::ModsKind(_)
+                        | Control::ModsResult(_)
+                        | Control::ModsBack
+                        | Control::InstallVersion(_)
+                        | Control::OpenProfiles
+                        | Control::ProfileTarget(_)
+                        | Control::CloseProfiles
+                ) =>
+            {
+                return self.update_state(Message::Press(self.state.focus));
+            }
+            Message::Activate if self.state.focus == Control::BrowseQuery => {
+                return operation::focus("browse-query");
+            }
             Message::Activate if self.state.focus.is_window_control() => {
                 return self.window_control(self.state.focus);
             }
@@ -712,6 +914,10 @@ impl Launcher {
                     && !self.state.account_busy =>
             {
                 self.cancel_live_sign_in();
+                return Task::none();
+            }
+            Message::Escape if self.state.profile_chooser => {
+                self.state.press(Control::CloseProfiles);
                 return Task::none();
             }
             Message::Escape if self.state.modpack_dialog.is_some() => {

@@ -50,7 +50,7 @@ pub(super) fn sources(state: &State) -> View {
 pub(super) fn view(state: &State) -> View {
     match state.page {
         Page::Versions => versions(state),
-        Page::Mods => mods(),
+        Page::Mods => mods(state),
         Page::Accounts => super::profile::view(state),
         Page::News => described(
             "Minecraft updates and Averion project announcements.",
@@ -500,8 +500,217 @@ fn version_card(state: &State, index: usize, entry: &'static crate::catalog::Ver
         .into()
 }
 
-fn mods() -> View {
-    Space::new().height(Fill).into()
+fn mods(state: &State) -> View {
+    use crate::browse::Kind;
+
+    let tabs: Vec<View> = Kind::ALL
+        .iter()
+        .enumerate()
+        .map(|(index, kind)| {
+            tab(
+                state,
+                Control::ModsKind(index),
+                kind.label(),
+                state.browse_kind == *kind,
+            )
+        })
+        .collect();
+    let ready = state.home_action_enabled();
+    let mut query = text_input("Search Modrinth", &state.browse_query)
+        .id("browse-query")
+        .padding(12)
+        .width(Fill);
+    if ready {
+        query = query
+            .on_input(Message::BrowseQueryChanged)
+            .on_submit(Message::Press(Control::SearchMods));
+    }
+    let search = action(state, Control::SearchMods, text("Search"), false)
+        .on_press_maybe(ready.then_some(Message::Press(Control::SearchMods)));
+    let target = match &state.browse_profile {
+        Some(profile) => profile.label().to_owned(),
+        None => "Choose a profile".to_owned(),
+    };
+    let profile = action(
+        state,
+        Control::OpenProfiles,
+        text(target),
+        state.browse_profile.is_some(),
+    )
+    .on_press_maybe(ready.then_some(Message::Press(Control::OpenProfiles)));
+    let header = row![
+        text("Profile").size(14).color(MUTED),
+        Space::new().width(Fill),
+        profile
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+
+    let mut layout =
+        column![row(tabs).spacing(8), row![query, search].spacing(8), header].spacing(INSET);
+    if !state.browse_status.is_empty() {
+        layout = layout.push(text(state.browse_status.clone()).size(14).color(MUTED));
+    }
+    layout = layout.push(if state.browse_detail.is_some() {
+        project_detail(state)
+    } else {
+        results(state)
+    });
+    layout.width(Fill).padding([24, 16]).into()
+}
+
+fn results(state: &State) -> View {
+    if state.browse_hits.is_empty() {
+        return if state.browse_status.is_empty() {
+            text("Search Modrinth or switch the category above.")
+                .size(15)
+                .color(SUB)
+                .into()
+        } else {
+            Space::new().height(Fill).into()
+        };
+    }
+    let rows: Vec<View> = state
+        .browse_hits
+        .iter()
+        .enumerate()
+        .map(|(index, hit)| hit_row(state, index, hit))
+        .collect();
+    column(rows).spacing(8).into()
+}
+
+fn hit_row(state: &State, index: usize, hit: &crate::browse::Hit) -> View {
+    action(
+        state,
+        Control::ModsResult(index),
+        row![
+            column![
+                bold(hit.title.clone(), 15),
+                text(hit.description.clone()).size(13).color(SUB)
+            ]
+            .spacing(3)
+            .width(Fill),
+            text(format!("{} downloads", hit.downloads))
+                .size(13)
+                .color(MUTED)
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center),
+        false,
+    )
+    .width(Fill)
+    .into()
+}
+
+fn project_detail(state: &State) -> View {
+    let hit = state.browse_detail.as_ref().unwrap();
+    let head = row![
+        action(state, Control::ModsBack, text("Back"), false),
+        column![
+            bold(hit.title.clone(), 20),
+            text(hit.description.clone()).size(14).color(SUB),
+            text(format!("{} downloads", hit.downloads))
+                .size(13)
+                .color(MUTED)
+        ]
+        .spacing(4)
+        .width(Fill)
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
+
+    let mut list = column![].spacing(8);
+    if !state.browse_versions_status.is_empty() {
+        list = list.push(
+            text(state.browse_versions_status.clone())
+                .size(14)
+                .color(MUTED),
+        );
+    }
+    let rows: Vec<View> = state
+        .browse_versions
+        .iter()
+        .enumerate()
+        .map(|(index, version)| version_row(state, index, version))
+        .collect();
+    list = list.push(column(rows).spacing(8));
+    column![head, list].spacing(INSET).into()
+}
+
+fn version_row(state: &State, index: usize, version: &crate::browse::ProjectVersion) -> View {
+    let label = if version.version_number.is_empty() {
+        "Latest".to_owned()
+    } else {
+        version.version_number.clone()
+    };
+    let file = crate::browse::primary_file(version)
+        .map(|file| file.filename.clone())
+        .unwrap_or_default();
+    let ready = state.browse_profile.is_some() && state.home_action_enabled();
+    let install = action(state, Control::InstallVersion(index), text("Install"), true)
+        .on_press_maybe(ready.then_some(Message::Press(Control::InstallVersion(index))));
+    container(
+        row![
+            column![bold(label, 15), text(file).size(12).color(SUB)]
+                .spacing(2)
+                .width(Fill),
+            install
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    )
+    .padding([10, 14])
+    .width(Fill)
+    .style(|_| surface(CARD, EDGE, RADIUS))
+    .into()
+}
+
+pub(super) fn profile_popup(state: &State) -> View {
+    use crate::browse::Profile;
+    use iced::widget::opaque;
+
+    let mut entries = column![].spacing(4);
+    for index in 0..state.profile_count() {
+        let Some(profile) = state.profile_at(index) else {
+            continue;
+        };
+        let label = match &profile {
+            Profile::Version(id) => (*id).to_owned(),
+            Profile::Modpack { name, minecraft } => format!("{name} · Minecraft {minecraft}"),
+        };
+        let selected = state.browse_profile.as_ref() == Some(&profile);
+        entries = entries
+            .push(action(state, Control::ProfileTarget(index), text(label), selected).width(Fill));
+    }
+    let panel = container(
+        column![
+            row![
+                bold("Install into", 18),
+                Space::new().width(Fill),
+                action(state, Control::CloseProfiles, text("X"), false)
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+            scrollable(entries).height(300)
+        ]
+        .spacing(12),
+    )
+    .width(380)
+    .padding(20)
+    .style(|_| surface(PANEL, EDGE, 12.));
+    let backdrop =
+        mouse_area(container(Space::new().width(Fill).height(Fill)).style(|_| {
+            container::Style::default().background(iced::Color::BLACK.scale_alpha(0.65))
+        }))
+        .on_press(Message::Press(Control::CloseProfiles));
+
+    stack![
+        opaque(backdrop),
+        container(opaque(panel)).center(Fill).padding(16)
+    ]
+    .width(Fill)
+    .height(Fill)
+    .into()
 }
 
 pub(super) fn version_popup(state: &State, index: usize) -> View {

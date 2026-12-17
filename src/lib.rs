@@ -1,6 +1,7 @@
 mod account;
 mod api;
 mod app;
+mod browse;
 mod catalog;
 mod config;
 #[cfg(target_os = "linux")]

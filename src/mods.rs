@@ -265,7 +265,7 @@ fn stored(directory: &GameDirectory, id: &str) -> PathBuf {
     directory.root().join("mods").join(id)
 }
 
-fn copy_if_changed(source: &Path, destination: &Path) -> io::Result<()> {
+pub(crate) fn copy_if_changed(source: &Path, destination: &Path) -> io::Result<()> {
     let expected = fs::metadata(source)?.len();
     match fs::metadata(destination) {
         Ok(current) if current.len() == expected => return Ok(()),

@@ -311,6 +311,9 @@ pub fn shell(state: &State, arrival: f32, hero: Option<image::Handle>) -> View {
     {
         layers = layers.push(pages::modpack_popup(state, dialog));
     }
+    if state.page == Page::Mods && state.profile_chooser {
+        layers = layers.push(pages::profile_popup(state));
+    }
     // The creation detail flows each open as a centred dialog over the page,
     // in the order the menu can start them.
     if state.page == Page::Accounts {

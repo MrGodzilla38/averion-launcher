@@ -259,6 +259,10 @@ struct InstallationPlan {
 }
 
 impl Mojang {
+    pub(crate) fn https(&self) -> Https {
+        self.https.clone()
+    }
+
     pub(crate) async fn install(
         &self,
         selected: &str,

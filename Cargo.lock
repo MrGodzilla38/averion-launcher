@@ -270,6 +270,8 @@ dependencies = [
  "futures",
  "getrandom 0.4.3",
  "iced",
+ "image",
+ "image-webp",
  "keyring-core",
  "lzma-rust2",
  "md-5",
@@ -1900,6 +1902,7 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "image-webp",
  "moxcms",
  "num-traits",
 ]

@@ -579,7 +579,14 @@ mod tests {
                 .unwrap();
             assert!(hits.iter().any(|hit| hit.slug == "sodium"), "{hits:?}");
             let icons = icons(&https, &hits).await;
-            assert!(!icons.is_empty(), "no project icon downloaded");
+            let expected = hits.iter().filter(|hit| hit.icon.is_some()).count();
+            assert_eq!(icons.len(), expected, "a project icon failed to download");
+            for (_, bytes) in &icons {
+                assert!(
+                    crate::ui::art::project_icon(bytes).is_some(),
+                    "a downloaded icon did not decode"
+                );
+            }
         });
     }
 

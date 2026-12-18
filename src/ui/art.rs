@@ -496,9 +496,30 @@ fn portrait_handle(portrait: &crate::account::skin::Bitmap) -> Handle {
     Handle::from_rgba(portrait.width(), portrait.height(), rgba)
 }
 
-/// A project icon PNG decoded for the renderer; the bundled renderer has no
+/// A project icon decoded for the renderer; the bundled renderer has no
 /// image codecs, so every encoded picture is decoded here instead.
 pub(crate) fn project_icon(bytes: &[u8]) -> Option<Handle> {
+    // Modrinth serves most icons as WebP and the rest as PNG.
+    png_icon(bytes).or_else(|| {
+        let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format()
+            .ok()?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(4096);
+        limits.max_image_height = Some(4096);
+        limits.max_alloc = Some(16 * 1024 * 1024);
+        reader.limits(limits);
+        let decoded = reader.decode().ok()?;
+        let rgba = decoded.to_rgba8();
+        Some(Handle::from_rgba(
+            rgba.width(),
+            rgba.height(),
+            rgba.into_raw(),
+        ))
+    })
+}
+
+fn png_icon(bytes: &[u8]) -> Option<Handle> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_limits(png::Limits {
         bytes: 4 * 1024 * 1024,
@@ -533,20 +554,26 @@ mod tests {
     use super::{SvgIcon, halve, project_icon, round_corners, svg_source};
 
     #[test]
-    fn project_icons_decode_png_and_reject_junk() {
+    fn project_icons_decode_png_and_webp_and_reject_junk() {
+        let pixels = [
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+        ];
         let mut png = Vec::new();
         let mut encoder = png::Encoder::new(&mut png, 2, 2);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_color(png::ColorType::Rgba);
         let mut writer = encoder.write_header().unwrap();
-        writer
-            .write_image_data(&[
-                255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
-            ])
-            .unwrap();
+        writer.write_image_data(&pixels).unwrap();
         drop(writer);
         assert!(project_icon(&png).is_some());
-        assert!(project_icon(b"not a png").is_none());
+
+        let mut webp = Vec::new();
+        image_webp::WebPEncoder::new(&mut webp)
+            .encode(&pixels, 2, 2, image_webp::ColorType::Rgba8)
+            .unwrap();
+        assert!(project_icon(&webp).is_some());
+
+        assert!(project_icon(b"not an image").is_none());
     }
 
     #[test]

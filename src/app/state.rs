@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::installation::Installation;
 use crate::{
@@ -36,6 +36,8 @@ pub struct State {
     pub browse_kind: Kind,
     pub browse_query: String,
     pub browse_hits: Vec<crate::browse::Hit>,
+    /// The already decoded project icons of `browse_hits`, keyed by slug.
+    pub browse_icons: HashMap<String, iced::widget::image::Handle>,
     pub browse_status: String,
     pub browse_detail: Option<crate::browse::Hit>,
     pub browse_versions: Vec<crate::browse::ProjectVersion>,
@@ -96,6 +98,7 @@ impl Default for State {
             browse_kind: Kind::default(),
             browse_query: String::new(),
             browse_hits: Vec::new(),
+            browse_icons: HashMap::new(),
             browse_status: String::new(),
             browse_detail: None,
             browse_versions: Vec::new(),
@@ -476,6 +479,7 @@ impl State {
             Control::ModsKind(index) if self.page == Page::Mods => {
                 self.browse_kind = Kind::at(index);
                 self.browse_hits.clear();
+                self.browse_icons.clear();
                 self.browse_detail = None;
                 self.browse_versions.clear();
                 self.browse_versions_status.clear();
@@ -775,6 +779,7 @@ mod tests {
             title: "Sodium".into(),
             description: String::new(),
             downloads: 1,
+            icon: None,
         });
 
         state.press(Control::ModsResult(0));
@@ -844,6 +849,7 @@ mod tests {
             title: "Sodium".into(),
             description: String::new(),
             downloads: 1,
+            icon: None,
         });
         state.press(Control::ModsResult(0));
         assert!(state.browse_detail.is_some());

@@ -141,6 +141,7 @@ pub enum Message {
         String,
         Result<Vec<crate::browse::Hit>, String>,
     ),
+    BrowseIcons(crate::browse::Kind, String, Vec<(String, Vec<u8>)>),
     BrowseVersions(String, Result<Vec<crate::browse::ProjectVersion>, String>),
     BrowseInstalled(crate::browse::Kind, Result<String, String>),
     BrowseModpacks(Result<Vec<crate::modpacks::Modpack>, String>),

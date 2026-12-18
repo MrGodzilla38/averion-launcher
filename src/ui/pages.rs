@@ -580,10 +580,15 @@ fn results(state: &State) -> View {
 }
 
 fn hit_row(state: &State, index: usize, hit: &crate::browse::Hit) -> View {
+    let icon: View = match state.browse_icons.get(&hit.slug) {
+        Some(handle) => image(handle.clone()).width(36.).height(36.).into(),
+        None => Space::new().width(36.).height(36.).into(),
+    };
     action(
         state,
         Control::ModsResult(index),
         row![
+            icon,
             column![
                 bold(hit.title.clone(), 15),
                 text(hit.description.clone()).size(13).color(SUB)

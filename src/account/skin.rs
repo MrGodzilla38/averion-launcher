@@ -288,7 +288,7 @@ async fn metadata(https: &Https, url: Url, limit: usize) -> Result<Vec<u8>, Erro
     mojang_api::fetch_metadata(https, url, limit)
         .await
         .map_err(|error| match error {
-            api::Error::Status(StatusCode::NOT_FOUND | StatusCode::NO_CONTENT) => Error::Missing,
+            api::Error::Status(StatusCode::NOT_FOUND | StatusCode::NO_CONTENT, _) => Error::Missing,
             _ => Error::Unavailable,
         })
 }

@@ -496,9 +496,58 @@ fn portrait_handle(portrait: &crate::account::skin::Bitmap) -> Handle {
     Handle::from_rgba(portrait.width(), portrait.height(), rgba)
 }
 
+/// A project icon PNG decoded for the renderer; the bundled renderer has no
+/// image codecs, so every encoded picture is decoded here instead.
+pub(crate) fn project_icon(bytes: &[u8]) -> Option<Handle> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_limits(png::Limits {
+        bytes: 4 * 1024 * 1024,
+    });
+    decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(true);
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().ok()?;
+    if reader.info().animation_control.is_some() {
+        return None;
+    }
+    let mut decoded = vec![0; reader.output_buffer_size()?];
+    let frame = reader.next_frame(&mut decoded).ok()?;
+    let samples = frame.color_type.samples();
+    let mut rgba = Vec::with_capacity(frame.width as usize * frame.height as usize * 4);
+    for pixel in decoded[..frame.buffer_size()].chunks_exact(samples) {
+        match (frame.color_type, pixel) {
+            (png::ColorType::Rgba, [r, g, b, a]) => rgba.extend([*r, *g, *b, *a]),
+            (png::ColorType::Rgb, [r, g, b]) => rgba.extend([*r, *g, *b, 255]),
+            (png::ColorType::Grayscale, [value]) => rgba.extend([*value, *value, *value, 255]),
+            (png::ColorType::GrayscaleAlpha, [value, a]) => {
+                rgba.extend([*value, *value, *value, *a])
+            }
+            _ => return None,
+        }
+    }
+    Some(Handle::from_rgba(frame.width, frame.height, rgba))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{SvgIcon, halve, round_corners, svg_source};
+    use super::{SvgIcon, halve, project_icon, round_corners, svg_source};
+
+    #[test]
+    fn project_icons_decode_png_and_reject_junk() {
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 2, 2);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut writer = encoder.write_header().unwrap();
+        writer
+            .write_image_data(&[
+                255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+            ])
+            .unwrap();
+        drop(writer);
+        assert!(project_icon(&png).is_some());
+        assert!(project_icon(b"not a png").is_none());
+    }
 
     #[test]
     fn bundled_svg_icons_parse_and_render_visible_pixels() {

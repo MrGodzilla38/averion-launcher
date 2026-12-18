@@ -8,12 +8,18 @@ pub(crate) fn search_url(
     query: &str,
     project_type: &str,
     facet: Option<(&str, &str)>,
+    game_version: Option<&str>,
 ) -> Option<Url> {
     let base = env::get("AVERION_MODRINTH_API_URL");
-    let mut facets = vec![format!("\"project_type:{project_type}\"")];
+    // Every facet must be its own JSON group; a flat list makes /search answer 400.
+    let mut groups = vec![vec![format!("project_type:{project_type}")]];
     if let Some((field, value)) = facet {
-        facets.push(format!("\"{field}:{value}\""));
+        groups.push(vec![format!("{field}:{value}")]);
     }
+    if let Some(version) = game_version {
+        groups.push(vec![format!("versions:{version}")]);
+    }
+    let facets = serde_json::to_string(&groups).ok()?;
     let mut url = parse_trusted_url(
         &format!("{base}v2/search"),
         &[env::host("AVERION_MODRINTH_API_URL")],
@@ -21,7 +27,7 @@ pub(crate) fn search_url(
     url.query_pairs_mut()
         .append_pair("query", query)
         .append_pair("limit", "20")
-        .append_pair("facets", &format!("[{}]", facets.join(",")));
+        .append_pair("facets", &facets);
     Some(url)
 }
 
@@ -69,7 +75,7 @@ mod tests {
 
     #[test]
     fn search_url_carries_the_query_and_the_project_type_facet() {
-        let url = search_url("sodium", "mod", Some(("loaders", "fabric"))).unwrap();
+        let url = search_url("sodium", "mod", Some(("loaders", "fabric")), None).unwrap();
         assert_eq!(url.host_str(), Some("api.modrinth.com"));
         let query = url.query().unwrap();
         assert!(query.contains("query=sodium"));
@@ -78,10 +84,30 @@ mod tests {
     }
 
     #[test]
+    fn search_facets_are_json_groups_and_carry_the_profile_version() {
+        let url = search_url("", "mod", Some(("loaders", "fabric")), Some("1.21.11")).unwrap();
+        let facets = url
+            .query_pairs()
+            .find(|(key, _)| key == "facets")
+            .map(|(_, value)| value.into_owned())
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Vec<Vec<String>>>(&facets).unwrap(),
+            vec![
+                vec!["project_type:mod".to_owned()],
+                vec!["loaders:fabric".to_owned()],
+                vec!["versions:1.21.11".to_owned()],
+            ]
+        );
+        assert!(url.query_pairs().all(|(key, _)| key != "loaders"));
+    }
+
+    #[test]
     fn search_url_accepts_an_empty_query_for_browsing() {
-        let url = search_url("", "shader", None).unwrap();
+        let url = search_url("", "shader", None, None).unwrap();
         assert!(url.query().unwrap().contains("project_type%3Ashader"));
         assert!(!url.query().unwrap().contains("loaders"));
+        assert!(!url.query().unwrap().contains("versions"));
     }
 
     #[test]

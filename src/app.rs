@@ -235,14 +235,30 @@ impl Launcher {
         let https = self.mojang.https();
         let kind = self.state.browse_kind;
         let query = self.state.browse_query.clone();
+        let game = self
+            .state
+            .browse_profile
+            .as_ref()
+            .map(|profile| profile.game_version().to_owned());
         self.state.browse_detail = None;
         self.state.browse_versions.clear();
         self.state.browse_versions_status.clear();
         self.state.browse_status = "Searching Modrinth…".into();
         let request = query.clone();
         Task::perform(
-            async move { browse::search(&https, kind, &request).await },
+            async move { browse::search(&https, kind, &request, game.as_deref()).await },
             move |result| Message::BrowseResults(kind, query, result),
+        )
+    }
+
+    fn browse_icons(&self) -> Task<Message> {
+        let https = self.mojang.https();
+        let kind = self.state.browse_kind;
+        let query = self.state.browse_query.clone();
+        let hits = self.state.browse_hits.clone();
+        Task::perform(
+            async move { browse::icons(&https, &hits).await },
+            move |icons| Message::BrowseIcons(kind, query, icons),
         )
     }
 
@@ -571,12 +587,27 @@ impl Launcher {
                 }
                 self.state.browse_status.clear();
                 match result {
-                    Ok(hits) => self.state.browse_hits = hits,
+                    Ok(hits) => {
+                        self.state.browse_hits = hits;
+                        self.state.browse_icons.clear();
+                        return self.browse_icons();
+                    }
                     Err(error) => {
                         self.state.browse_hits.clear();
+                        self.state.browse_icons.clear();
                         self.state.browse_status = error;
                     }
                 }
+                return Task::none();
+            }
+            Message::BrowseIcons(kind, query, icons) => {
+                if self.state.browse_kind != kind || self.state.browse_query != query {
+                    return Task::none();
+                }
+                self.state.browse_icons = icons
+                    .into_iter()
+                    .filter_map(|(slug, bytes)| Some((slug, crate::ui::art::project_icon(&bytes)?)))
+                    .collect();
                 return Task::none();
             }
             Message::BrowseVersions(slug, result) => {

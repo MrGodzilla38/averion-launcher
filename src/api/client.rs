@@ -13,12 +13,12 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 #[derive(Clone, Default)]
 pub(crate) struct Https(Arc<OnceLock<Client>>);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Error {
     Initialize,
     Timeout,
     Transport,
-    Status(StatusCode),
+    Status(StatusCode, Option<String>),
     TooLarge,
     InvalidRedirect,
 }
@@ -29,7 +29,10 @@ impl fmt::Display for Error {
             Self::Initialize => f.write_str("Could not initialize HTTPS"),
             Self::Timeout => f.write_str("The HTTPS request timed out"),
             Self::Transport => f.write_str("Could not complete the HTTPS request"),
-            Self::Status(status) => write!(f, "Download server returned HTTP {}", status.as_u16()),
+            Self::Status(status, detail) => match detail {
+                Some(detail) => write!(f, "{detail} (HTTP {})", status.as_u16()),
+                None => write!(f, "Download server returned HTTP {}", status.as_u16()),
+            },
             Self::InvalidRedirect => f.write_str("Invalid GitHub release asset redirect"),
             Self::TooLarge => f.write_str("Download metadata exceeds the size limit"),
         }
@@ -62,7 +65,7 @@ impl Https {
             .await
             .map_err(request_error)?;
         if response.status() != StatusCode::OK {
-            return Err(Error::Status(response.status()));
+            return Err(status_error(response).await);
         }
         Ok(response)
     }
@@ -94,7 +97,7 @@ impl Https {
             .await
             .map_err(request_error)?;
         if response.status() != StatusCode::OK {
-            return Err(Error::Status(response.status()));
+            return Err(Error::Status(response.status(), None));
         }
         response
             .headers()
@@ -130,7 +133,7 @@ impl Https {
                     .ok_or_else(|| io_error(Error::InvalidRedirect))?;
                 self.get(target, DOWNLOAD_TIMEOUT).await.map_err(io_error)?
             }
-            status => return Err(io_error(Error::Status(status))),
+            _ => return Err(io_error(status_error(response).await)),
         };
         Ok(download_response(response))
     }
@@ -172,14 +175,99 @@ fn request_error(error: reqwest::Error) -> Error {
     }
 }
 
+const ERROR_BODY_LIMIT: usize = 4 * 1024;
+
+/// Failed requests carry the API's own explanation in the body; keeping it turns
+/// a bare status code into the reason the request was rejected.
+async fn status_error(mut response: reqwest::Response) -> Error {
+    let status = response.status();
+    let mut body = Vec::new();
+    while let Ok(Some(chunk)) = response.chunk().await {
+        if body.len() + chunk.len() > ERROR_BODY_LIMIT {
+            break;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Error::Status(status, api_description(&body))
+}
+
+fn api_description(body: &[u8]) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let description = ["description", "errorMessage", "message", "error"]
+        .into_iter()
+        .find_map(|key| value.get(key).and_then(|value| value.as_str()))
+        .filter(|value| !value.is_empty())?;
+    let detail = value
+        .get("details")
+        .and_then(|details| details.as_array())
+        .and_then(|details| details.first())
+        .and_then(|detail| detail.as_str());
+    Some(match detail {
+        Some(detail) => format!("{description}: {detail}"),
+        None => description.to_owned(),
+    })
+}
+
 fn io_error(error: Error) -> io::Error {
     let kind = match error {
         Error::Timeout => io::ErrorKind::TimedOut,
-        Error::Status(StatusCode::NOT_FOUND) => io::ErrorKind::NotFound,
-        Error::Status(StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED) => {
+        Error::Status(StatusCode::NOT_FOUND, _) => io::ErrorKind::NotFound,
+        Error::Status(StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED, _) => {
             io::ErrorKind::PermissionDenied
         }
         _ => io::ErrorKind::Other,
     };
     io::Error::new(kind, error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn api_error_descriptions_replace_the_bare_status_code() {
+        let rejected = br#"{"error":"request_error","description":"deserializing JSON data","details":["invalid type: string \"project_type:mod\", expected a sequence"]}"#;
+        assert_eq!(
+            api_description(rejected).as_deref(),
+            Some(
+                "deserializing JSON data: invalid type: string \"project_type:mod\", expected a sequence"
+            )
+        );
+        assert_eq!(
+            api_description(
+                br#"{"error":"not_found","description":"the requested route does not exist"}"#
+            )
+            .as_deref(),
+            Some("the requested route does not exist")
+        );
+        assert!(api_description(b"<html>nope</html>").is_none());
+        let error = Error::Status(StatusCode::BAD_REQUEST, api_description(rejected));
+        assert!(
+            error
+                .to_string()
+                .starts_with("deserializing JSON data: invalid type")
+        );
+        assert!(error.to_string().ends_with("(HTTP 400)"));
+        assert_eq!(
+            Error::Status(StatusCode::NOT_FOUND, None).to_string(),
+            "Download server returned HTTP 404"
+        );
+    }
+
+    #[test]
+    #[ignore = "queries the live Modrinth API over HTTPS"]
+    fn live_api_errors_show_their_description() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let url = Url::parse("https://api.modrinth.com/v2/not-a-route").unwrap();
+            let error = Https::default()
+                .metadata(url, ERROR_BODY_LIMIT)
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("does not exist"), "{error}");
+        });
+    }
 }

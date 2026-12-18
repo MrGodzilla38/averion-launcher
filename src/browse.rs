@@ -12,6 +12,7 @@ use std::{
 };
 
 const SEARCH_LIMIT: usize = 4 * 1024 * 1024;
+const ICON_LIMIT: usize = 512 * 1024;
 const VERSIONS_LIMIT: usize = 8 * 1024 * 1024;
 const MAX_HITS: usize = 20;
 const MAX_VERSIONS: usize = 40;
@@ -130,6 +131,9 @@ pub struct Hit {
     pub title: String,
     pub description: String,
     pub downloads: u64,
+    /// Validated Modrinth CDN address of the project icon.
+    #[serde(skip)]
+    pub icon: Option<reqwest::Url>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -148,6 +152,8 @@ struct SearchHit {
     description: String,
     #[serde(default)]
     downloads: u64,
+    #[serde(default)]
+    icon_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -192,8 +198,13 @@ pub fn primary_file(version: &ProjectVersion) -> Option<&VersionFile> {
         .or_else(|| version.files.first())
 }
 
-pub async fn search(https: &Https, kind: Kind, query: &str) -> Result<Vec<Hit>, String> {
-    let url = modrinth::search_url(query, kind.project_type(), kind.search_facet())
+pub async fn search(
+    https: &Https,
+    kind: Kind,
+    query: &str,
+    game: Option<&str>,
+) -> Result<Vec<Hit>, String> {
+    let url = modrinth::search_url(query, kind.project_type(), kind.search_facet(), game)
         .ok_or("The Modrinth search address is unavailable.")?;
     let bytes = https
         .metadata(url, SEARCH_LIMIT)
@@ -207,6 +218,23 @@ pub async fn search(https: &Https, kind: Kind, query: &str) -> Result<Vec<Hit>, 
         .filter_map(valid_hit)
         .take(MAX_HITS)
         .collect())
+}
+
+/// The icons of `hits`, downloaded in parallel and paired with their slug.
+pub async fn icons(https: &Https, hits: &[Hit]) -> Vec<(String, Vec<u8>)> {
+    let pending = hits.iter().filter_map(|hit| {
+        let url = hit.icon.clone()?;
+        let slug = hit.slug.clone();
+        Some(async move {
+            let bytes = https.metadata(url, ICON_LIMIT).await.ok()?;
+            Some((slug, bytes))
+        })
+    });
+    futures::future::join_all(pending)
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 pub async fn versions(
@@ -352,6 +380,7 @@ fn valid_hit(hit: SearchHit) -> Option<Hit> {
         title,
         description: clip(hit.description.trim(), MAX_DESCRIPTION),
         downloads: hit.downloads,
+        icon: hit.icon_url.as_deref().and_then(modrinth::trusted_cdn_url),
     })
 }
 
@@ -495,6 +524,7 @@ mod tests {
             title: title.into(),
             description: description.into(),
             downloads: 7,
+            icon_url: None,
         };
         assert!(valid_hit(hit("../../etc", "Bad", "")).is_none());
         assert!(valid_hit(hit("good", "", "")).is_none());
@@ -502,6 +532,55 @@ mod tests {
         assert_eq!(kept.title, "Sodium");
         assert_eq!(kept.downloads, 7);
         assert_eq!(kept.description.chars().count(), MAX_DESCRIPTION);
+    }
+
+    #[test]
+    fn only_trusted_cdn_icons_are_kept() {
+        let hit = |icon_url: Option<&str>| SearchHit {
+            slug: "sodium".into(),
+            title: "Sodium".into(),
+            description: String::new(),
+            downloads: 7,
+            icon_url: icon_url.map(str::to_owned),
+        };
+        let icon = valid_hit(hit(Some("https://cdn.modrinth.com/data/abc/icon.png")))
+            .unwrap()
+            .icon;
+        assert_eq!(
+            icon.as_ref().and_then(|url| url.host_str()),
+            Some("cdn.modrinth.com")
+        );
+        assert!(
+            valid_hit(hit(Some("https://evil.example/icon.png")))
+                .unwrap()
+                .icon
+                .is_none()
+        );
+        assert!(valid_hit(hit(None)).unwrap().icon.is_none());
+    }
+
+    #[test]
+    #[ignore = "queries the live Modrinth search API over HTTPS"]
+    fn live_search_returns_hits_for_every_kind() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let https = Https::default();
+            for kind in Kind::ALL {
+                let hits = search(&https, kind, "", Some("1.21.11"))
+                    .await
+                    .unwrap_or_else(|error| panic!("{kind:?} search failed: {error}"));
+                assert!(!hits.is_empty(), "{kind:?} returned no hits");
+            }
+            let hits = search(&https, Kind::Mod, "sodium", Some("1.21.11"))
+                .await
+                .unwrap();
+            assert!(hits.iter().any(|hit| hit.slug == "sodium"), "{hits:?}");
+            let icons = icons(&https, &hits).await;
+            assert!(!icons.is_empty(), "no project icon downloaded");
+        });
     }
 
     #[test]

@@ -56,6 +56,17 @@ pub(crate) fn project_versions_url(
     Some(url)
 }
 
+pub(crate) fn version_url(id: &str) -> Option<Url> {
+    if !valid_slug(id) {
+        return None;
+    }
+    let base = env::get("AVERION_MODRINTH_API_URL");
+    parse_trusted_url(
+        &format!("{base}v2/version/{id}"),
+        &[env::host("AVERION_MODRINTH_API_URL")],
+    )
+}
+
 pub(crate) fn trusted_cdn_url(value: &str) -> Option<Url> {
     parse_trusted_url(value, &[env::host("AVERION_MODRINTH_CDN_URL")])
 }
@@ -127,5 +138,17 @@ mod tests {
         assert!(with.query().unwrap().contains("loaders="));
         let without = project_versions_url("sodium", r#"["1.21.11"]"#, None).unwrap();
         assert!(!without.query().unwrap().contains("loaders="));
+    }
+
+    #[test]
+    fn single_version_urls_stay_on_the_trusted_api_host() {
+        let url = version_url("j3mBjGqM").unwrap();
+        assert_eq!(url.host_str(), Some("api.modrinth.com"));
+        assert_eq!(url.path(), "/v2/version/j3mBjGqM");
+        assert!(url.query().is_none());
+        assert!(version_url("../..").is_none());
+        assert!(version_url("").is_none());
+        assert!(version_url("sodium/x").is_none());
+        assert!(version_url(&"a".repeat(65)).is_none());
     }
 }

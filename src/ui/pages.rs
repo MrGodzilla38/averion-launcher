@@ -639,7 +639,57 @@ fn project_detail(state: &State) -> View {
         .map(|(index, version)| version_row(state, index, version))
         .collect();
     list = list.push(column(rows).spacing(8));
+    if let Some(panel) = dependency_panel(state) {
+        list = list.push(panel);
+    }
     column![head, list].spacing(INSET).into()
+}
+
+fn dependency_panel(state: &State) -> Option<View> {
+    if state.browse_pending.is_none() || state.browse_dependencies.is_empty() {
+        return None;
+    }
+    let ready = state.home_action_enabled();
+    let mut rows = column![text("Choose extra dependencies").size(14).color(MUTED)].spacing(6);
+    for (index, entry) in state.browse_dependencies.iter().enumerate() {
+        let label = format!(
+            "{} ({})",
+            entry.file.filename,
+            match entry.class {
+                crate::browse::DependencyKind::Required => "required",
+                crate::browse::DependencyKind::Optional => "optional",
+                crate::browse::DependencyKind::Incompatible => "conflict",
+            }
+        );
+        let row = action(
+            state,
+            Control::BrowseDependency(index),
+            row![
+                text(label).size(13),
+                Space::new().width(Fill),
+                text(if entry.selected { "On" } else { "Off" })
+                    .size(13)
+                    .color(if entry.selected { CYAN } else { SUB }),
+            ]
+            .align_y(Alignment::Center),
+            entry.selected,
+        )
+        .width(Fill)
+        .on_press_maybe(
+            (ready && entry.class != crate::browse::DependencyKind::Required)
+                .then_some(Message::Press(Control::BrowseDependency(index))),
+        );
+        rows = rows.push(row);
+    }
+    let confirm = action(state, Control::BrowseConfirm, text("Install"), true)
+        .on_press_maybe(ready.then_some(Message::Press(Control::BrowseConfirm)));
+    Some(
+        container(column![rows, confirm].spacing(10))
+            .padding([10, 14])
+            .width(Fill)
+            .style(|_| surface(CARD, EDGE, RADIUS))
+            .into(),
+    )
 }
 
 fn version_row(state: &State, index: usize, version: &crate::browse::ProjectVersion) -> View {
@@ -675,10 +725,7 @@ pub(super) fn profile_popup(state: &State) -> View {
     use iced::widget::opaque;
 
     let mut entries = column![].spacing(4);
-    for index in 0..state.profile_count() {
-        let Some(profile) = state.profile_at(index) else {
-            continue;
-        };
+    for (index, profile) in state.profiles().into_iter().enumerate() {
         let label = match &profile {
             Profile::Version(id) => (*id).to_owned(),
             Profile::Modpack { name, minecraft } => format!("{name} · Minecraft {minecraft}"),

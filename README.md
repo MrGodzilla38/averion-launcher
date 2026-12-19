@@ -21,7 +21,7 @@ Installation, repair and managed mod updates use internet access to resolve and 
 
 Every installation includes Fabric Loader, Fabric API and Averion Client. Averion also installs compatible releases of the optional curated mods Sodium, Lithium and FerriteCore when available.
 
-On **Mods**, select **Update Fabric and managed mods** to resolve the latest compatible stack for the selected installed version. **Browse Modrinth** and **Open mods folder** help you add or remove your own Fabric JARs. Manual mods have a separate folder for each Minecraft release. Worlds and game settings are shared across releases in the Averion game directory.
+On **Mods**, select **Update Fabric and managed mods** to resolve the latest compatible stack for the selected installed version. **Browse Modrinth** and **Open mods folder** help you add or remove your own Fabric JARs. Manual mods have a separate folder for each Minecraft release. Installing from Modrinth resolves required dependencies, offers optional ones and refuses versions that conflict with the profile; resource packs and shaders install into the selected profile. Importing a `.mrpack` downloads and verifies every listed file and applies its overrides into an isolated modpack profile. Worlds and game settings are shared across releases in the Averion game directory.
 
 ## Microsoft sign-in
 
@@ -46,6 +46,8 @@ Averion stores its data under `~/.averion/` on Linux and `%APPDATA%\.averion\` o
 | `saves/` | Local worlds |
 | `versions/<version>/` | Per-version game files and managed Fabric stack |
 | `profiles/<version>/mods/` | Manually installed mods for that version |
+| `modpacks/<name>/` | Isolated profile for each custom or imported modpack |
+| `cache/mrpacks/` | Downloaded Modrinth modpack archives |
 | `config/selected-version` | Last selected Minecraft release |
 | `java/` | Java runtimes downloaded by Averion |
 | `logs/minecraft-*/` | Captured output for each Minecraft launch |

@@ -3,6 +3,7 @@ use crate::{
     download::{self, Checksum, Download, ExistingFile},
     game_directory::{GameDirectory, checked_subdirectory, is_link},
     modpacks,
+    mods::valid_component,
 };
 use futures::FutureExt;
 use serde::Deserialize;
@@ -19,7 +20,6 @@ const MAX_VERSIONS: usize = 40;
 const MAX_TITLE: usize = 120;
 const MAX_DESCRIPTION: usize = 500;
 const MAX_FILENAME: usize = 128;
-const MAX_PROFILE_ID: usize = 64;
 const SHARED_ASSETS: [&str; 2] = ["resourcepacks", "shaderpacks"];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -159,6 +159,8 @@ struct SearchHit {
 #[derive(Clone, Debug, Deserialize)]
 pub struct ProjectVersion {
     #[serde(default)]
+    pub project_id: String,
+    #[serde(default)]
     pub version_number: String,
     #[serde(default)]
     pub game_versions: Vec<String>,
@@ -168,6 +170,44 @@ pub struct ProjectVersion {
     pub version_type: String,
     #[serde(default)]
     pub files: Vec<VersionFile>,
+    #[serde(default)]
+    pub dependencies: Vec<Dependency>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Dependency {
+    #[serde(default)]
+    project_id: Option<String>,
+    #[serde(default)]
+    version_id: Option<String>,
+    #[serde(default, rename = "dependency_type")]
+    kind: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DependencyKind {
+    Required,
+    Optional,
+    Incompatible,
+}
+
+impl DependencyKind {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "required" => Some(Self::Required),
+            "optional" => Some(Self::Optional),
+            "incompatible" => Some(Self::Incompatible),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ResolvedDependency {
+    pub class: DependencyKind,
+    pub project_id: String,
+    pub file: VersionFile,
+    pub selected: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -265,23 +305,204 @@ pub async fn versions(
     Ok(list)
 }
 
+pub async fn dependencies(
+    https: &Https,
+    directory: &GameDirectory,
+    kind: Kind,
+    profile: Option<&Profile>,
+    version: &ProjectVersion,
+) -> Result<Vec<ResolvedDependency>, String> {
+    if kind == Kind::Modpack {
+        return Ok(Vec::new());
+    }
+    let profile = profile.ok_or("Choose a profile first.")?;
+    let game = profile.game_version().to_owned();
+    let folder = kind.folder().ok_or("That project has no install folder.")?;
+    let base = profile.base()?;
+    let target = checked_subdirectory(directory.root(), &base.join(folder))
+        .map_err(|error| format!("Could not open the profile folder ({error})."))?;
+    let mut resolved = Vec::new();
+    for dependency in &version.dependencies {
+        let Some(class) = DependencyKind::parse(&dependency.kind) else {
+            continue;
+        };
+        let target = match resolve(https, kind, &game, class, dependency).await {
+            Ok(Some(target)) => target,
+            Ok(None) => continue,
+            Err(error) if class == DependencyKind::Required => return Err(error),
+            Err(_) => continue,
+        };
+        let Some(file) = primary_file(&target)
+            .filter(|file| valid_file(file))
+            .cloned()
+        else {
+            if class == DependencyKind::Required {
+                return Err("A required dependency of that version has no usable file.".into());
+            }
+            continue;
+        };
+        resolved.push(ResolvedDependency {
+            class,
+            project_id: target.project_id,
+            file,
+            selected: class == DependencyKind::Required,
+        });
+    }
+    for conflict in resolved
+        .iter()
+        .filter(|entry| entry.class == DependencyKind::Incompatible)
+    {
+        if resolved.iter().any(|other| {
+            other.class != DependencyKind::Incompatible && other.project_id == conflict.project_id
+        }) {
+            return Err(format!(
+                "This version conflicts with {}.",
+                conflict.file.filename
+            ));
+        }
+        if kind == Kind::Mod && installed(&target, &conflict.file.filename) {
+            return Err(format!(
+                "This version conflicts with {} already in this profile.",
+                conflict.file.filename
+            ));
+        }
+    }
+    let mut kept: Vec<ResolvedDependency> = Vec::new();
+    for entry in resolved {
+        if entry.class == DependencyKind::Incompatible {
+            continue;
+        }
+        match kept.iter_mut().find(|other| {
+            other.project_id == entry.project_id || other.file.filename == entry.file.filename
+        }) {
+            Some(other) if entry.class == DependencyKind::Required => *other = entry,
+            Some(_) => {}
+            None => kept.push(entry),
+        }
+    }
+    Ok(kept)
+}
+
+async fn resolve(
+    https: &Https,
+    kind: Kind,
+    game: &str,
+    class: DependencyKind,
+    dependency: &Dependency,
+) -> Result<Option<ProjectVersion>, String> {
+    if let Some(id) = dependency.version_id.as_deref() {
+        let url =
+            modrinth::version_url(id).ok_or("The Modrinth dependency address is unavailable.")?;
+        let bytes = https
+            .metadata(url, VERSIONS_LIMIT)
+            .await
+            .map_err(|error| error.to_string())?;
+        let target: ProjectVersion = serde_json::from_slice(&bytes)
+            .map_err(|_| "Modrinth returned an unreadable dependency.")?;
+        if class != DependencyKind::Incompatible
+            && !target.game_versions.iter().any(|id| id == game)
+        {
+            return Err("A dependency of that version targets another Minecraft version.".into());
+        }
+        return Ok(Some(target));
+    }
+    let Some(project) = dependency
+        .project_id
+        .as_deref()
+        .filter(|value| modrinth::valid_slug(value))
+    else {
+        return Ok(None);
+    };
+    let game_json = serde_json::to_string(&[game]).unwrap();
+    let loader = (class != DependencyKind::Incompatible)
+        .then(|| kind.loader())
+        .flatten();
+    let loaders_json = loader.map(|loader| format!("[\"{loader}\"]"));
+    let url = modrinth::project_versions_url(project, &game_json, loaders_json.as_deref())
+        .ok_or("The Modrinth dependency address is unavailable.")?;
+    let bytes = https
+        .metadata(url, VERSIONS_LIMIT)
+        .await
+        .map_err(|error| error.to_string())?;
+    let mut list: Vec<ProjectVersion> = serde_json::from_slice(&bytes)
+        .map_err(|_| "Modrinth returned an unreadable dependency list.")?;
+    list.retain(|target| {
+        target.version_type == "release"
+            && target.game_versions.iter().any(|id| id == game)
+            && loader.is_none_or(|loader| target.loaders.iter().any(|id| id == loader))
+            && primary_file(target).is_some_and(valid_file)
+    });
+    Ok(list.into_iter().next())
+}
+
+fn installed(folder: &Path, filename: &str) -> bool {
+    fs::symlink_metadata(folder.join(filename)).is_ok_and(|meta| meta.is_file() && !is_link(&meta))
+}
+
 pub async fn install(
     https: &Https,
     directory: &GameDirectory,
     kind: Kind,
-    profile: &Profile,
+    profile: Option<&Profile>,
     file: &VersionFile,
+    dependencies: &[ResolvedDependency],
 ) -> Result<String, String> {
     if !valid_file(file) {
         return Err("That file cannot be installed.".into());
     }
+    let mut names = vec![file.filename.clone()];
+    let mut plan = vec![plan_file(https, directory, kind, profile, file)?];
+    let mut extra = 0;
+    for dependency in dependencies
+        .iter()
+        .filter(|entry| entry.selected && kind.is_file())
+    {
+        if !valid_file(&dependency.file) {
+            return Err("A dependency of that version cannot be installed.".into());
+        }
+        if names.contains(&dependency.file.filename) {
+            continue;
+        }
+        names.push(dependency.file.filename.clone());
+        plan.push(plan_file(
+            https,
+            directory,
+            kind,
+            profile,
+            &dependency.file,
+        )?);
+        extra += 1;
+    }
+    let archive = plan[0].destination.clone();
+    // The sender must outlive the run: dropping it would cancel the download.
+    let (_keep, cancel) = download::cancellation();
+    download::run(&plan, cancel, |_| async {})
+        .await
+        .map_err(|error| error.to_string())?;
+    if kind == Kind::Modpack {
+        modpacks::install(https, directory, &archive).await?;
+        return Ok(format!("{} installed.", file.filename));
+    }
+    Ok(match extra {
+        0 => format!("{} installed.", file.filename),
+        count => format!("{} and {count} dependencies installed.", file.filename),
+    })
+}
+
+fn plan_file(
+    https: &Https,
+    directory: &GameDirectory,
+    kind: Kind,
+    profile: Option<&Profile>,
+    file: &VersionFile,
+) -> Result<Download, String> {
     let destination = destination(directory, kind, profile, &file.filename)?;
     let url = modrinth::trusted_cdn_url(&file.url)
         .ok_or("This file is not hosted by the Modrinth CDN.")?;
     let checksum = checksum(file)?;
-    let plan = Download {
+    Ok(Download {
         name: file.filename.clone().into(),
-        destination: destination.clone(),
+        destination,
         expected_size: (file.size > 0).then_some(file.size),
         checksum: Some(checksum),
         existing: ExistingFile::ReplaceInvalid,
@@ -293,17 +514,7 @@ pub async fn install(
                 async move { https.download(url).await }.boxed()
             }
         }),
-    };
-    // The sender must outlive the run: dropping it would cancel the download.
-    let (_keep, cancel) = download::cancellation();
-    download::run(std::slice::from_ref(&plan), cancel, |_| async {})
-        .await
-        .map_err(|error| error.to_string())?;
-    if kind == Kind::Modpack {
-        modpacks::import(directory, &destination).map_err(|error| error.to_string())?;
-        return Ok(format!("{} imported.", file.filename));
-    }
-    Ok(format!("{} installed.", file.filename))
+    })
 }
 
 /// The game reads the shared directory, so the selected profile's packs are
@@ -332,7 +543,7 @@ pub fn sync_assets(directory: &GameDirectory, version: &str) -> io::Result<()> {
 fn destination(
     directory: &GameDirectory,
     kind: Kind,
-    profile: &Profile,
+    profile: Option<&Profile>,
     filename: &str,
 ) -> Result<PathBuf, String> {
     if !kind.is_file() {
@@ -341,6 +552,7 @@ fn destination(
         return Ok(base.join(filename));
     }
     let folder = kind.folder().ok_or("That project has no install folder.")?;
+    let profile = profile.ok_or("Choose a profile first.")?;
     let base = checked_subdirectory(directory.root(), &profile.base()?)
         .map_err(|error| format!("Could not open the profile folder ({error})."))?;
     Ok(base.join(folder).join(filename))
@@ -356,7 +568,7 @@ fn checksum(file: &VersionFile) -> Result<Checksum, String> {
     Err("That file carries no usable checksum.".into())
 }
 
-fn hex<const N: usize>(value: &str) -> Option<[u8; N]> {
+pub(crate) fn hex<const N: usize>(value: &str) -> Option<[u8; N]> {
     if value.len() != N * 2 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
@@ -386,15 +598,6 @@ fn valid_hit(hit: SearchHit) -> Option<Hit> {
 
 fn valid_file(file: &VersionFile) -> bool {
     valid_component(&file.filename) && file.filename.len() <= MAX_FILENAME
-}
-
-fn valid_component(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= MAX_PROFILE_ID
-        && value != "."
-        && value != ".."
-        && !value.contains(['/', '\\'])
-        && !value.chars().any(char::is_control)
 }
 
 fn clip(value: &str, limit: usize) -> String {
@@ -493,6 +696,32 @@ mod tests {
         ));
         assert!(checksum(&file(r#"{"sha512":"zz"}"#)).is_err());
         assert!(checksum(&file("{}")).is_err());
+    }
+
+    #[test]
+    fn version_dependencies_are_typed_for_the_install_plan() {
+        let parsed = version(
+            r#"{"version_number":"1","dependencies":[{"project_id":"fabric-api","version_id":"AbC","dependency_type":"required"},{"project_id":"indium","dependency_type":"optional"},{"project_id":"sodium","dependency_type":"incompatible"},{"dependency_type":"broken-entry"},{"project_id":"no-type"}]}"#,
+        );
+        assert_eq!(parsed.project_id, "");
+        assert_eq!(parsed.dependencies.len(), 5);
+        assert_eq!(parsed.dependencies[0].version_id.as_deref(), Some("AbC"));
+        assert_eq!(
+            DependencyKind::parse("required"),
+            Some(DependencyKind::Required)
+        );
+        assert_eq!(
+            DependencyKind::parse("optional"),
+            Some(DependencyKind::Optional)
+        );
+        assert_eq!(
+            DependencyKind::parse("incompatible"),
+            Some(DependencyKind::Incompatible)
+        );
+        assert!(DependencyKind::parse("embedded").is_none());
+        assert!(DependencyKind::parse("").is_none());
+        let missing = version(r#"{"version_number":"1"}"#);
+        assert!(missing.dependencies.is_empty());
     }
 
     #[test]

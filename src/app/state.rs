@@ -43,6 +43,8 @@ pub struct State {
     pub browse_versions: Vec<crate::browse::ProjectVersion>,
     pub browse_versions_status: String,
     pub browse_profile: Option<Profile>,
+    pub browse_dependencies: Vec<crate::browse::ResolvedDependency>,
+    pub browse_pending: Option<crate::browse::ProjectVersion>,
     pub profile_chooser: bool,
     pub motion: bool,
     pub discord_presence: bool,
@@ -104,6 +106,8 @@ impl Default for State {
             browse_versions: Vec::new(),
             browse_versions_status: String::new(),
             browse_profile: None,
+            browse_dependencies: Vec::new(),
+            browse_pending: None,
             profile_chooser: false,
             motion: true,
             discord_presence: true,
@@ -158,24 +162,30 @@ impl State {
             .collect()
     }
 
-    pub fn profile_count(&self) -> usize {
-        VERSIONS.len() + self.modpacks.len()
+    pub fn installed_versions(&self) -> Vec<&'static str> {
+        VERSIONS
+            .iter()
+            .map(|version| version.id)
+            .filter(|id| self.installed.contains(id))
+            .collect()
     }
 
-    pub fn profile_at(&self, index: usize) -> Option<Profile> {
-        if let Some(version) = VERSIONS.get(index) {
-            return Some(Profile::Version(version.id));
-        }
-        let pack = self.modpacks.get(index - VERSIONS.len())?;
-        Some(Profile::Modpack {
+    pub fn profiles(&self) -> Vec<Profile> {
+        let mut list: Vec<Profile> = self
+            .installed_versions()
+            .into_iter()
+            .map(Profile::Version)
+            .collect();
+        list.extend(self.modpacks.iter().map(|pack| Profile::Modpack {
             name: pack.name.clone(),
             minecraft: pack.minecraft.clone(),
-        })
+        }));
+        list
     }
 
     pub fn tabs(&self) -> Vec<Control> {
         if self.profile_chooser {
-            let mut order: Vec<Control> = (0..self.profile_count())
+            let mut order: Vec<Control> = (0..self.profiles().len())
                 .map(Control::ProfileTarget)
                 .collect();
             order.push(Control::CloseProfiles);
@@ -291,6 +301,12 @@ impl State {
                     order.push(Control::ModsBack);
                     if self.browse_profile.is_some() {
                         order.extend((0..self.browse_versions.len()).map(Control::InstallVersion));
+                    }
+                    if self.browse_pending.is_some() {
+                        order.extend(
+                            (0..self.browse_dependencies.len()).map(Control::BrowseDependency),
+                        );
+                        order.push(Control::BrowseConfirm);
                     }
                 } else {
                     order.extend((0..self.browse_hits.len()).map(Control::ModsResult));
@@ -484,6 +500,8 @@ impl State {
                 self.browse_versions.clear();
                 self.browse_versions_status.clear();
                 self.browse_status.clear();
+                self.browse_dependencies.clear();
+                self.browse_pending = None;
                 self.focus = control;
             }
             Control::BrowseQuery | Control::SearchMods if self.page == Page::Mods => {
@@ -498,11 +516,15 @@ impl State {
                 self.browse_detail = Some(self.browse_hits[index].clone());
                 self.browse_versions.clear();
                 self.browse_versions_status.clear();
+                self.browse_dependencies.clear();
+                self.browse_pending = None;
             }
             Control::ModsBack if self.page == Page::Mods && self.browse_detail.is_some() => {
                 self.browse_detail = None;
                 self.browse_versions.clear();
                 self.browse_versions_status.clear();
+                self.browse_dependencies.clear();
+                self.browse_pending = None;
                 self.focus = Control::ModsKind(self.browse_kind.index());
             }
             Control::InstallVersion(index)
@@ -512,14 +534,31 @@ impl State {
             {
                 self.focus = control;
             }
+            Control::BrowseDependency(index)
+                if self.page == Page::Mods
+                    && self.browse_pending.is_some()
+                    && index < self.browse_dependencies.len() =>
+            {
+                self.focus = control;
+                if let Some(entry) = self.browse_dependencies.get_mut(index)
+                    && entry.class != crate::browse::DependencyKind::Required
+                {
+                    entry.selected = !entry.selected;
+                }
+            }
+            Control::BrowseConfirm if self.page == Page::Mods && self.browse_pending.is_some() => {
+                self.focus = control;
+            }
             Control::OpenProfiles if self.page == Page::Mods => {
                 self.profile_chooser = true;
                 self.focus = Control::ProfileTarget(0);
             }
             Control::ProfileTarget(index)
-                if self.profile_chooser && index < self.profile_count() =>
+                if self.profile_chooser && index < self.profiles().len() =>
             {
-                self.browse_profile = self.profile_at(index);
+                self.browse_profile = self.profiles().get(index).cloned();
+                self.browse_dependencies.clear();
+                self.browse_pending = None;
                 self.profile_chooser = false;
                 self.focus = Control::OpenProfiles;
             }
@@ -560,6 +599,8 @@ impl State {
             | Control::ModsResult(_)
             | Control::ModsBack
             | Control::InstallVersion(_)
+            | Control::BrowseDependency(_)
+            | Control::BrowseConfirm
             | Control::OpenProfiles
             | Control::CloseProfiles
             | Control::ProfileTarget(_) => {}
@@ -774,6 +815,7 @@ mod tests {
 
         let mut state = State::default();
         state.navigate(Page::Mods);
+        state.installed.insert(super::VERSIONS[0].id);
         state.browse_hits.push(Hit {
             slug: "sodium".into(),
             title: "Sodium".into(),
@@ -814,10 +856,12 @@ mod tests {
         assert_eq!(state.focus, Control::OpenProfiles);
 
         state.browse_versions.push(ProjectVersion {
+            project_id: "sodium".into(),
             version_number: "1.0".into(),
             game_versions: vec![super::VERSIONS[0].id.into()],
             loaders: vec!["fabric".into()],
             version_type: "release".into(),
+            dependencies: Vec::new(),
             files: vec![VersionFile {
                 url: "https://cdn.modrinth.com/a.jar".into(),
                 filename: "a.jar".into(),

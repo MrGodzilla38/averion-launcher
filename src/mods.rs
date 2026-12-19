@@ -312,6 +312,14 @@ pub(crate) fn valid_name(value: &str) -> bool {
     bounded(trimmed, MAX_NAME) && !trimmed.chars().any(char::is_control)
 }
 
+pub(crate) fn valid_component(value: &str) -> bool {
+    bounded(value, MAX_NAME)
+        && value != "."
+        && value != ".."
+        && !value.contains(['/', '\\'])
+        && !value.chars().any(char::is_control)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

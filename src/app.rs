@@ -224,6 +224,14 @@ impl Launcher {
             Control::SearchMods | Control::ModsKind(_) => self.browse_search(),
             Control::ModsResult(_) | Control::ProfileTarget(_) => self.browse_open(),
             Control::InstallVersion(index) => self.browse_install(index),
+            Control::BrowseConfirm => {
+                let dependencies = std::mem::take(&mut self.state.browse_dependencies);
+                match self.state.browse_pending.take() {
+                    Some(version) => self.browse_start(version, dependencies),
+                    None => Task::none(),
+                }
+            }
+            Control::BrowseDependency(_) => Task::none(),
             _ => Task::none(),
         }
     }
@@ -305,13 +313,7 @@ impl Launcher {
             self.state.browse_versions_status = "Choose a profile first.".into();
             return Task::none();
         };
-        let Some(file) = self
-            .state
-            .browse_versions
-            .get(index)
-            .and_then(browse::primary_file)
-            .cloned()
-        else {
+        let Some(version) = self.state.browse_versions.get(index).cloned() else {
             return Task::none();
         };
         let Some(directory) = self.selection_directory.clone() else {
@@ -320,8 +322,50 @@ impl Launcher {
         let https = self.mojang.https();
         let kind = self.state.browse_kind;
         self.state.browse_status = String::new();
+        self.state.browse_dependencies.clear();
+        self.state.browse_pending = None;
+        let target = version.clone();
+        let target_profile = profile.clone();
         Task::perform(
-            async move { browse::install(&https, &directory, kind, &profile, &file).await },
+            async move {
+                browse::dependencies(&https, &directory, kind, Some(&profile), &version).await
+            },
+            move |result| Message::BrowseDependencies(target_profile, target, result),
+        )
+    }
+
+    fn browse_start(
+        &mut self,
+        version: browse::ProjectVersion,
+        dependencies: Vec<browse::ResolvedDependency>,
+    ) -> Task<Message> {
+        let Some(profile) = self.state.browse_profile.clone() else {
+            self.state.browse_versions_status = "Choose a profile first.".into();
+            return Task::none();
+        };
+        let Some(file) = browse::primary_file(&version).cloned() else {
+            return Task::none();
+        };
+        let Some(directory) = self.selection_directory.clone() else {
+            return Task::none();
+        };
+        let https = self.mojang.https();
+        let kind = self.state.browse_kind;
+        self.state.browse_status = String::new();
+        self.state.browse_dependencies.clear();
+        self.state.browse_pending = None;
+        Task::perform(
+            async move {
+                browse::install(
+                    &https,
+                    &directory,
+                    kind,
+                    Some(&profile),
+                    &file,
+                    &dependencies,
+                )
+                .await
+            },
             move |result| Message::BrowseInstalled(kind, result),
         )
     }
@@ -387,18 +431,20 @@ impl Launcher {
             "Modpack imported."
         };
         self.state.focus = control;
+        let https = self.mojang.https();
         Task::perform(
             async move {
-                tokio::task::spawn_blocking(move || {
-                    let result = if creating {
+                if creating {
+                    tokio::task::spawn_blocking(move || {
                         crate::modpacks::create(&directory, &name, version)
-                    } else {
-                        crate::modpacks::import(&directory, std::path::Path::new(path.trim()))
-                    };
-                    result.map_err(|error| error.to_string())
-                })
-                .await
-                .unwrap_or_else(|_| Err("Could not update modpacks.".into()))
+                            .map_err(|error| error.to_string())
+                    })
+                    .await
+                    .unwrap_or_else(|_| Err("Could not update modpacks.".into()))
+                } else {
+                    crate::modpacks::install(&https, &directory, std::path::Path::new(path.trim()))
+                        .await
+                }
             },
             move |result| Message::ModpacksUpdated(result, success),
         )
@@ -620,6 +666,8 @@ impl Launcher {
                     return Task::none();
                 }
                 self.state.browse_versions.clear();
+                self.state.browse_dependencies.clear();
+                self.state.browse_pending = None;
                 self.state.browse_versions_status = match result {
                     Ok(versions) if versions.is_empty() => {
                         "No release matches this profile yet.".into()
@@ -631,6 +679,27 @@ impl Launcher {
                     Err(error) => error,
                 };
                 return Task::none();
+            }
+            Message::BrowseDependencies(profile, version, result) => {
+                if self.state.browse_profile.as_ref() != Some(&profile) {
+                    return Task::none();
+                }
+                return match result {
+                    Ok(dependencies) => {
+                        if dependencies.iter().any(|entry| !entry.selected) {
+                            self.state.browse_versions_status.clear();
+                            self.state.browse_dependencies = dependencies;
+                            self.state.browse_pending = Some(version);
+                            Task::none()
+                        } else {
+                            self.browse_start(version, dependencies)
+                        }
+                    }
+                    Err(error) => {
+                        self.state.browse_versions_status = error;
+                        Task::none()
+                    }
+                };
             }
             Message::BrowseInstalled(kind, result) => {
                 match &result {
@@ -687,6 +756,8 @@ impl Launcher {
                 | Control::ModsResult(_)
                 | Control::ModsBack
                 | Control::InstallVersion(_)
+                | Control::BrowseDependency(_)
+                | Control::BrowseConfirm
                 | Control::OpenProfiles
                 | Control::ProfileTarget(_)
                 | Control::CloseProfiles),
